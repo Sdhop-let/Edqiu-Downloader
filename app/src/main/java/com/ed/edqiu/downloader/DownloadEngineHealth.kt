@@ -21,6 +21,8 @@ object DownloadEngineHealth {
     const val ENGINE_FXTWITTER = "fxtwitter"
     const val ENGINE_YTDLP = "ytdlp"
     const val ENGINE_THIRD_PARTY = "thirdparty"
+    /** Bluesky 下载通道（2026-11-28 E-0.1.3）：AppView 解析 + 图片直下 / 视频 yt-dlp HLS。 */
+    const val ENGINE_BSKY = "bsky"
 
     private const val FAILURE_THRESHOLD = 3
     private const val COOLDOWN_MS = 10 * 60_000L

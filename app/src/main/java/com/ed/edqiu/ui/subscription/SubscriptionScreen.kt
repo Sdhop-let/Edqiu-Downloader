@@ -229,13 +229,12 @@ fun SubscriptionScreen(
                         onClick = { openInBrowser(context, link.rawUrl) },
                         // 2026-10-24：长按删除订阅作品（此前订阅线无任何删除入口）
                         onLongClick = { deletePostTarget = link.tweetId },
-                        // P1 审计修复（2026-11-21）：下载通道现只认 Twitter/X 链接（
-                        // DownloaderClient.launch 用推文 id 提取）——IG/BSky 作品此前
-                        // 点下载 100% 失败且每次烧 attemptCount 直到进退避死区。
-                        // 非 Twitter 平台不给下载入口（卡片点击=浏览器打开可用）；
-                        // 多平台下载通道待后续版本评估。
+                        // E-0.1.3（2026-11-28）：Bluesky 下载通道上线（DownloaderClient.launch
+                        // 平台分派 → AppView 解析 + 图片直下/视频 yt-dlp），bsky.app 链接恢复
+                        // 下载入口。Instagram 仍无通道（识别不下载，待后续版本）。
                         onDownload = if (link.rawUrl.contains("x.com/", ignoreCase = true) ||
-                            link.rawUrl.contains("twitter.com/", ignoreCase = true)
+                            link.rawUrl.contains("twitter.com/", ignoreCase = true) ||
+                            link.rawUrl.contains("bsky.app/", ignoreCase = true)
                         ) {
                             if (link.status == LinkStatus.PENDING ||
                                 link.status == LinkStatus.FAILED

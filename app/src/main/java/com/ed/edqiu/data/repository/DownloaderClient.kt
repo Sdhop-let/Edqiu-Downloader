@@ -5,16 +5,19 @@ import android.os.Environment
 import com.ed.edqiu.data.model.DownloadCancelledException
 import com.ed.edqiu.data.model.DownloadStatus
 import com.ed.edqiu.data.model.DownloadTask
+import com.ed.edqiu.data.model.MediaType
 import com.ed.edqiu.data.model.ProxySettings
 import com.ed.edqiu.data.preferences.CookiePreferences
 import com.ed.edqiu.data.preferences.ProxyPreferences
 import com.ed.edqiu.data.preferences.ThirdPartyApiPreferences
 import com.ed.edqiu.downloader.DownloadEngineHealth
+import com.ed.edqiu.downloader.BlueskyPostResolver
 import com.ed.edqiu.downloader.HlsBetterSourceException
 import com.ed.edqiu.downloader.InternalMediaDownloader
 import com.ed.edqiu.downloader.TweetGoneException
 import com.ed.edqiu.downloader.ThirdPartyApiResolver
-import com.ed.edqiu.domain.TweetIdExtractor
+import com.ed.edqiu.domain.PostRef
+import com.ed.edqiu.domain.PostUrlParser
 import com.ed.edqiu.service.YoutubeDLService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -74,8 +77,22 @@ class DownloaderClient(private val context: Context) {
      *   仅 manual 的引擎失败计入全局熔断器（[DownloadEngineHealth]），订阅线失败不影响手动下载。
      */
     suspend fun launch(rawUrl: String, proxy: ProxySettings? = null, manual: Boolean = false): LaunchResult {
-        val tweetId = TweetIdExtractor.fromUrl(rawUrl)
-            ?: return LaunchResult.Failed("链接中没有有效的推文 ID")
+        // E-0.1.3 平台分派（PostUrlParser）：X 推文走既有三层引擎链；Bluesky 帖子走
+        // AppView 专用链（图片直下 / 视频 yt-dlp HLS）；IG 已识别但通道待后续版本。
+        return when (val ref = PostUrlParser.parse(rawUrl)) {
+            is PostRef.Tweet -> launchTweet(rawUrl, ref.id, proxy, manual)
+            is PostRef.BskyPost -> blueskyDownload(ref, proxy, manual)
+            is PostRef.Instagram -> LaunchResult.Failed("Instagram 下载通道将在后续版本提供")
+            null -> LaunchResult.Failed("链接中没有有效的推文 ID")
+        }
+    }
+
+    private suspend fun launchTweet(
+        rawUrl: String,
+        tweetId: String,
+        proxy: ProxySettings? = null,
+        manual: Boolean = false,
+    ): LaunchResult {
         val normalizedUrl = "https://x.com/i/status/$tweetId"
 
         // 2026-11-11 断网死锁修复（手动线）：用户点下载/详情页/重试 = 明确授权重探，
@@ -272,6 +289,239 @@ class DownloaderClient(private val context: Context) {
                 // 调用方对这类失败不烧 attemptCount（跳过 ≠ 真失败）
                 LaunchResult.Failed(message, fromSkip = !anyEngineExecuted)
             }
+        }
+    }
+
+    // ==================== Bluesky 通道（E-0.1.3，AppView 解析 + 双路下载） ====================
+
+    /**
+     * Bluesky 帖子下载（2026-11-28）：
+     * - 解析：[BlueskyPostResolver]（AppView 云控端点；PostNotFound = TweetGone 语义）；
+     * - 图片：直连下载（[InternalMediaDownloader.downloadFile]），bskyMediaHosts 云控
+     *   主机候选序重试；sidecar tweetId=rkey，收件箱配对不受纯数字 ID 口径影响；
+     * - 视频：AppView 的 playlist 是 PDS blob HLS（m3u8）——交 [ytdlpFallback] 拉流
+     *   合并（蓝视频转码单画质，无「更高画质源」，不进画质升级器）；
+     * - 健康记账：独立 [DownloadEngineHealth.ENGINE_BSKY]，熔断/亲和/取消语义与 X 链同构。
+     */
+    private suspend fun blueskyDownload(
+        ref: PostRef.BskyPost,
+        proxy: ProxySettings?,
+        manual: Boolean,
+    ): LaunchResult {
+        val health = DownloadEngineHealth
+        val rkey = ref.rkey
+        if (manual) health.clearTweetFailures(rkey)
+        if (health.allEnginesBlockedForTweet(rkey)) health.clearTweetFailures(rkey)
+
+        // 引擎被熔断/亲和跳过时无引擎真跑——fromSkip=true（调用方不烧重试额度）
+        if (!health.isEngineAvailable(DownloadEngineHealth.ENGINE_BSKY) ||
+            health.failedBefore(rkey, DownloadEngineHealth.ENGINE_BSKY)
+        ) {
+            val reason = if (health.failedBefore(rkey, DownloadEngineHealth.ENGINE_BSKY)) {
+                "Bluesky 通道近期失败过已跳过"
+            } else {
+                "Bluesky 通道熔断中${health.engineBreakerNote(DownloadEngineHealth.ENGINE_BSKY) ?: ""}"
+            }
+            return LaunchResult.Failed(reason, fromSkip = true)
+        }
+
+        // 引擎链启动期占位（对齐 X 链「下载无反馈」修复：Bus 有任务，卡片不静止）。
+        // id 用 pending_{rkey}（与 X 的 pending_{tweetId} 同构）——收件箱聚合正则
+        // InboxDownloadProgress.TASK_ID 的 pending 组按它识别会话起点。
+        val pendingTaskId = "pending_$rkey"
+        DownloadTaskBus.add(
+            DownloadTask(
+                id = pendingTaskId,
+                url = ref.url,
+                title = "准备下载",
+                thumbnail = "",
+                uploader = ref.handle,
+                formatId = "pending",
+                quality = "",
+                ext = "",
+                status = DownloadStatus.DOWNLOADING
+            )
+        )
+        try {
+            val proxyUrl = proxy?.toProxyUrl()
+                ?: ProxyPreferences(context).getProxySettings().takeIf { it.enabled }?.toProxyUrl()
+
+            val post = runCatching { BlueskyPostResolver.resolve(ref.handle, rkey, proxyUrl) }.getOrElse { error ->
+                when (error) {
+                    is BlueskyPostResolver.PostNotFoundException -> {
+                        // 确定性知识：不计引擎失败、不回退（对齐 X 链 TweetGone 口径）
+                        health.recordEngineSuccess(DownloadEngineHealth.ENGINE_BSKY)
+                        return LaunchResult.TweetGone
+                    }
+                    is kotlinx.coroutines.CancellationException -> return LaunchResult.Cancelled
+                    else -> {
+                        if (manual) {
+                            health.recordEngineFailure(
+                                DownloadEngineHealth.ENGINE_BSKY,
+                                error.message
+                            )
+                        }
+                        health.markTweetFailed(rkey, DownloadEngineHealth.ENGINE_BSKY)
+                        return LaunchResult.Failed(
+                            "Bluesky 解析失败：${error.message ?: "未知错误"}"
+                        )
+                    }
+                }
+            }
+
+            val outputDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                ?: File(context.filesDir, "Download")
+            outputDir.mkdirs()
+            val safeHandle = ref.handle.replace(Regex("[/\\:*?\"<>|]"), "_").ifBlank { "unknown" }
+            val files = mutableListOf<InternalMediaDownloader.DownloadedFile>()
+            var cancelledAny = false
+            var lastError: String? = null
+
+            for ((index, media) in post.medias.withIndex()) {
+                val mediaIndex = index + 1
+                if (media.kind == "video") {
+                    // 蓝视频 = PDS blob HLS：喂 m3u8 给 yt-dlp 拉流合并（进度/取消/落位全复用）
+                    when (val result = ytdlpFallback(
+                        url = media.url,
+                        tweetId = rkey,
+                        internalError = null,
+                        uploader = safeHandle,
+                        formatSelector = "bestvideo+bestaudio/best",
+                        expectedStreams = 2,
+                    )) {
+                        is LaunchResult.Downloaded -> files += result.files
+                        is LaunchResult.Cancelled -> cancelledAny = true
+                        is LaunchResult.Failed -> lastError = result.reason
+                        else -> lastError = "yt-dlp HLS 拉流失败"
+                    }
+                } else {
+                    // 图片：直连下载 + 主机候选序重试（bskyMediaHosts 云控）
+                    val task = DownloadTask(
+                        id = "xinvox_${rkey}_$mediaIndex",
+                        url = ref.url,
+                        title = post.caption ?: ref.url,
+                        thumbnail = media.thumbnail ?: media.url,
+                        uploader = post.authorHandle,
+                        formatId = "bsky",
+                        quality = media.quality,
+                        ext = media.ext,
+                        mediaType = MediaType.IMAGE,
+                        mediaIndex = mediaIndex,
+                        status = DownloadStatus.PENDING,
+                        avatarUrl = post.avatarUrl ?: "",
+                        authorName = post.authorName ?: "",
+                    ).also {
+                        DownloadTaskBus.add(it)
+                        DownloadCancellation.register(it.id)
+                    }
+                    runCatching {
+                        DownloadTaskBus.updateTask(task.id) {
+                            it.copy(status = DownloadStatus.DOWNLOADING)
+                        }
+                        val filename = sanitizeName(
+                            "${safeHandle}_${rkey}_${mediaIndex}_${media.kind}_${media.quality}.${media.ext}"
+                        )
+                        val target = File(outputDir, filename)
+                        var downloadError: Throwable? = null
+                        for (candidate in BlueskyPostResolver.mediaUrlCandidates(media.url)) {
+                            try {
+                                internalDownloader.downloadFile(candidate, target, proxy, taskId = task.id)
+                                downloadError = null
+                                break
+                            } catch (error: Exception) {
+                                downloadError = error
+                                if (error is DownloadCancelledException ||
+                                    error is kotlinx.coroutines.CancellationException ||
+                                    DownloadCancellation.isCancelled(task.id) ||
+                                    DownloadCancellation.isCancelled("session_$rkey")
+                                ) break
+                            }
+                        }
+                        downloadError?.let { throw it }
+                        if (!target.isFile || target.length() == 0L) {
+                            error("图片下载未产生有效文件")
+                        }
+                        internalDownloader.writeSidecar(
+                            mediaFile = target,
+                            sourceUrl = ref.url,
+                            tweetId = rkey,
+                            uploader = post.authorHandle,
+                            authorName = post.authorName,
+                            caption = post.caption,
+                            thumbnail = media.thumbnail,
+                            quality = media.quality,
+                            mediaIndex = mediaIndex,
+                            mediaType = "IMAGE",
+                            ext = media.ext,
+                            publishedAt = post.publishedAt,
+                            avatarUrl = post.avatarUrl,
+                        )
+                        val downloadedAt = target.lastModified().takeIf { it > 0L }
+                            ?: System.currentTimeMillis()
+                        files += InternalMediaDownloader.DownloadedFile(
+                            tweetId = rkey,
+                            filePath = target.absolutePath,
+                            downloadedAt = downloadedAt,
+                            authorId = "@${post.authorHandle}",
+                            authorName = post.authorName,
+                            caption = post.caption,
+                            thumbnailUrl = media.thumbnail ?: media.url,
+                            publishedAt = post.publishedAt,
+                        )
+                        DownloadTaskBus.updateTask(task.id) {
+                            it.copy(
+                                status = DownloadStatus.COMPLETED,
+                                outputPath = target.absolutePath,
+                                progress = 100f,
+                                completedAt = downloadedAt
+                            )
+                        }
+                    }.onFailure { error ->
+                        lastError = error.message
+                        val cancelled = error is DownloadCancelledException ||
+                            error is kotlinx.coroutines.CancellationException ||
+                            DownloadCancellation.isCancelled(task.id) ||
+                            DownloadCancellation.isCancelled("session_$rkey")
+                        if (cancelled) cancelledAny = true
+                        DownloadTaskBus.updateTask(task.id) {
+                            it.copy(
+                                status = if (cancelled) DownloadStatus.CANCELLED else DownloadStatus.FAILED,
+                                errorMessage = if (cancelled) "下载已取消" else (error.message ?: "下载失败")
+                            )
+                        }
+                    }
+                    DownloadCancellation.unregister(task.id)
+                }
+            }
+
+            return when {
+                cancelledAny -> {
+                    health.markTweetFailed(rkey, DownloadEngineHealth.ENGINE_BSKY)
+                    LaunchResult.Cancelled
+                }
+                files.isNotEmpty() && files.size >= post.medias.size -> {
+                    health.recordEngineSuccess(DownloadEngineHealth.ENGINE_BSKY)
+                    health.markTweetSuccess(rkey)
+                    LaunchResult.Downloaded(files)
+                }
+                files.isNotEmpty() -> {
+                    // 部分成功 ≠ 整单成功（对齐第三方兜底 P2 口径）：保持失败 + 亲和记账交重试补齐
+                    if (manual) {
+                        health.recordEngineFailure(DownloadEngineHealth.ENGINE_BSKY, lastError)
+                    }
+                    health.markTweetFailed(rkey, DownloadEngineHealth.ENGINE_BSKY)
+                    LaunchResult.Failed("部分媒体下载成功（${files.size}/${post.medias.size}），将重试补齐")
+                }
+                else -> {
+                    if (manual) {
+                        health.recordEngineFailure(DownloadEngineHealth.ENGINE_BSKY, lastError)
+                    }
+                    health.markTweetFailed(rkey, DownloadEngineHealth.ENGINE_BSKY)
+                    LaunchResult.Failed("Bluesky 下载失败：${lastError ?: "未知错误"}")
+                }
+            }
+        } finally {
+            DownloadTaskBus.remove(pendingTaskId)
         }
     }
 

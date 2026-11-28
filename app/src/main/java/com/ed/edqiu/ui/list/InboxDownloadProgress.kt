@@ -5,7 +5,10 @@ import com.ed.edqiu.data.model.DownloadTask
 
 /** 收件箱按当前下载会话聚合全部媒体（包括排队项），终态后交回数据库状态。 */
 object InboxDownloadProgress {
-    private val TASK_ID = Regex("^(?:xinvox|tpapi)_(\\d+)_\\d+$|^(?:ytdlp|pending)_(\\d+)$")
+    // E-0.1.3（2026-11-28）：tweetId 段从纯数字放宽为 [A-Za-z0-9]+——Bluesky rkey
+    // （如 3lia2pxyz）非纯数字，旧 \d+ 让蓝通道任务（xinvox_{rkey}_{i}/ytdlp_{rkey}）
+    // 全部落出聚合正则，下载中卡片无实时进度 pill。X 数字 ID 仍被同一字符类覆盖。
+    private val TASK_ID = Regex("^(?:xinvox|tpapi)_([A-Za-z0-9]+)_\\d+$|^(?:ytdlp|pending)_([A-Za-z0-9]+)$")
 
     fun tweetIdOf(taskId: String): String? = TASK_ID.matchEntire(taskId)?.let { match ->
         match.groupValues[1].ifEmpty { match.groupValues[2] }

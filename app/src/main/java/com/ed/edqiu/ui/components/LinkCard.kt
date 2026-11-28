@@ -90,8 +90,12 @@ fun LinkCard(
         ?: link.authorId?.takeIf { it.isNotBlank() }
         ?: "未知作者"
     val preview = link.caption?.takeIf { it.isNotBlank() } ?: link.rawUrl
+    // E-0.1.3（2026-11-28）多平台口径：metadata 兜底不再硬编码 x.com——Bluesky 条目
+    // （authorId 缺失时）此前显示 "x.com/status/{rkey}" 纯属误导
+    val isBsky = link.rawUrl.contains("bsky.app", ignoreCase = true)
     val metadata = link.authorId?.takeIf { it.isNotBlank() }
-        ?: "x.com/status/${link.tweetId.takeLast(8)}"
+        ?: if (isBsky) "bsky.app/post/${link.tweetId.takeLast(8)}"
+        else "x.com/status/${link.tweetId.takeLast(8)}"
 
     // 隐私模式（2026-11-12）：文字 + 缩略图统一由整卡 reveal 控制，按住期间临时显示。
     val privacyActive = LocalPrivacyBlur.current
@@ -344,8 +348,9 @@ private fun LinkPreviewImage(link: SavedLink, accent: Color, privacyEnabled: Boo
                 )
             }
         } else {
+            // E-0.1.3：无封面占位字按平台区分（X 推文 / Bluesky 帖子），不再恒显 "X"
             Text(
-                text = "X",
+                text = if (link.rawUrl.contains("bsky.app", ignoreCase = true)) "B" else "X",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Black,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -26,6 +26,12 @@ object TweetIdExtractor {
     /** 从一段文本中的严格 Twitter/X status URL 提取 tweet ID。 */
     fun fromUrl(url: String): String? = findStatusId(url)
 
+    /**
+     * 严格 status 正则的复用入口（E-0.1.3 [PostUrlParser] 平台分派用）——
+     * 单一维护点防两处正则漂移。
+     */
+    fun patternForReuse(): Pattern = STATUS_URL
+
     /** 从分享正文或剪贴板文本中提取并规范化第一条 status URL。 */
     fun canonicalUrlFromText(text: String?): String? {
         val tweetId = findStatusId(text) ?: return null

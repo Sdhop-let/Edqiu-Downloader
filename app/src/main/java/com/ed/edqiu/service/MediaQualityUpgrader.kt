@@ -294,6 +294,10 @@ object MediaQualityUpgrader {
             batch.forEachIndexed { index, entity ->
                 launch {
                     semaphore.withPermit {
+                        // E-0.1.3（2026-11-28）Bluesky 豁免：bsky 条目 url=bsky.app/profile/...、
+                        // rkey 非纯数字 → tweetIdOf=null → 此处静默跳过（不标记不删除）。
+                        // 设计使然：蓝视频是 PDS blob 转码单画质，无更高画质源可升；
+                        // FXTwitter 对 rkey 也无对应推文。保持 null 跳过语义即可。
                         val tweetId = tweetIdOf(entity) ?: run {
                             doneCounter.incrementAndGet(); report(); return@withPermit
                         }

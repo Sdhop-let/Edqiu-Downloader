@@ -40,6 +40,24 @@ class XApiClientEndpointTest {
         assertNull(XApiClient.validBskyEndpoint(null))
     }
 
+    @Test fun validBskyMediaHostsAcceptsHttpsHostList() {
+        // E-0.1.3：媒体直下主机替换列表——与 fxHosts 同形状（https 主机 + 可选端口）
+        assertEquals(
+            listOf("https://bsky.social", "https://mirror.example.com:8443"),
+            XApiClient.validBskyMediaHosts(
+                JSONArray().put("https://bsky.social").put("https://mirror.example.com:8443")
+            )
+        )
+    }
+
+    @Test fun validBskyMediaHostsRejectsGarbage() {
+        // 垃圾值整体拒绝（保留原值），绝不清空回默认
+        assertNull(XApiClient.validBskyMediaHosts(JSONArray().put("http://bsky.social")))
+        assertNull(XApiClient.validBskyMediaHosts(JSONArray().put("https://h/xrpc/com.atproto.sync.getBlob")))
+        assertNull(XApiClient.validBskyMediaHosts(JSONArray()))
+        assertNull(XApiClient.validBskyMediaHosts(null))
+    }
+
     @Test fun manifestWithFxAndBskyFieldsIsValidated() {
         // 与仓库 x_api_manifest.json 同构：fxHosts + bskyEndpoint 可选字段全部校验通过
         val body = """

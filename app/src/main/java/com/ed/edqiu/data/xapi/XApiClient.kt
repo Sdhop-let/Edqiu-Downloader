@@ -33,6 +33,10 @@ import java.util.concurrent.TimeUnit
  * 下载/元数据/画质升级按序回退）与 `bskyEndpoint`（Bluesky 公共 AppView 根地址）——
  * 上游实例故障时改仓库清单即全体切换，无需发版。校验不过保留原值。
  *
+ * 2026-11-28 云控扩展：`bskyMediaHosts`（Bluesky 媒体直下主机替换列表）——E-0.1.3
+ * Bluesky 下载通道的媒体 URL 主机失败时按序替换重试；默认空 = 原样下载。
+ * 校验不过保留原值。
+ *
  * 网络要求：api.x.com / x.com 国内不可直连，调用方应传入代理（ProxySettings.toJavaProxy()）；
  * 无代理时本客户端仍会短超时尝试一次，失败按 [XApiError.NO_PROXY] 归类。
  */
@@ -56,6 +60,14 @@ object XApiClient {
 
     /** Bluesky 公共 AppView 根地址（2026-11-21 云控）：订阅检测的 xrpc 调用前缀。 */
     private const val DEFAULT_BSKY_ENDPOINT = "https://public.api.bsky.app"
+
+    /**
+     * Bluesky 媒体直下主机替换列表（2026-11-28 云控）：下载链路对 AppView 返回的媒体 URL
+     * （图片 cdn.bsky.app / 视频 PDS blob）主机不可达时按序替换主机重试。
+     * 默认空 = 原样使用返回 URL（bsky.social 生态当前正常）；上游改 CDN/PDS 域名时
+     * 改仓库清单即全体切换，无需发版。
+     */
+    private val DEFAULT_BSKY_MEDIA_HOSTS = emptyList<String>()
 
     /** 远程 manifest（queryId 热更新源）：仓库 main 分支根目录。 */
     private const val MANIFEST_URL =
@@ -398,6 +410,11 @@ object XApiClient {
             validBskyEndpoint(json.optString("bskyEndpoint"))?.let { endpoint ->
                 prefs().edit().putString("bskyEndpoint", endpoint).apply()
             }
+            // 2026-11-28 云控扩展：Bluesky 媒体直下主机替换列表（可选字段——缺省或校验
+            // 不过保留原值；空数组合法 = 显式清空替换行为回直用返回 URL）
+            validBskyMediaHosts(json.optJSONArray("bskyMediaHosts"))?.let { hosts ->
+                prefs().edit().putString("bskyMediaHosts", hosts.joinToString("\n")).apply()
+            }
             // 2026-11-21 云控扩展：WebDAV 预设覆盖 + 公告（可选字段，缺省或校验不过保留原值）
             validWebdavPresets(json.optJSONArray("webdavPresets"))?.let { overrides ->
                 val arr = org.json.JSONArray()
@@ -484,6 +501,16 @@ object XApiClient {
         prefs().getString("bskyEndpoint", null)?.ifBlank { null } ?: DEFAULT_BSKY_ENDPOINT
 
     /**
+     * Bluesky 媒体直下主机替换列表（云控，2026-11-28）：清单 `bskyMediaHosts` 校验通过后
+     * 写入（`\n` 连接）。空 = 媒体 URL 原样下载（默认）。
+     */
+    fun bskyMediaHosts(): List<String> =
+        prefs().getString("bskyMediaHosts", null)?.split('\n')
+            ?.map { it.trim() }?.filter { it.isNotBlank() }
+            ?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_BSKY_MEDIA_HOSTS
+
+    /**
      * FXTwitter 探针主机（代理测试用，无需 init 装配的轻量读取）：
      * 优先云控主机，装配未完成时回退内置默认。
      */
@@ -514,6 +541,13 @@ object XApiClient {
         val shape = Regex("^https://[A-Za-z0-9.-]+(:\\d{1,5})?$")
         return s.takeIf { shape.matches(it) }
     }
+
+    /**
+     * bskyMediaHosts 白名单校验（纯函数，可单测）：与 [validFxHosts] 同形状
+     * （https 主机 + 可选端口，1-5 条），非法整体 null（保留原值）。
+     * 与 fxHosts 语义差异：条目是媒体 URL 的主机**替换目标**，非 API 实例。
+     */
+    internal fun validBskyMediaHosts(raw: org.json.JSONArray?): List<String>? = validFxHosts(raw)
 
     // ==================== 云控：WebDAV 预设覆盖 + 公告（2026-11-21） ====================
 
