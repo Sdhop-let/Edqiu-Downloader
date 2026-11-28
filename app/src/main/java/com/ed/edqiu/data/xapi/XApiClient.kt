@@ -411,7 +411,9 @@ object XApiClient {
                 Log.w(TAG, "manifest 校验失败（queryId 形状异常），放弃写入：$userByScreenName / $userTweets")
                 return false
             }
-            val bearer = json.optString("bearer").ifBlank { DEFAULT_BEARER }
+            // E-0.1.3 云控加密：enc1: 前缀值先解密为明文（失败/空白回落 DEFAULT_BEARER），
+            // 旧明文值兼容；解密后的明文再过形状校验（enc1 密文含冒号/base64 不匹配 bearer 形状）
+            val bearer = CloudGateSupport.resolveBearer(json.optString("bearer"), DEFAULT_BEARER)
             if (bearer != DEFAULT_BEARER && !Regex("^[A-Za-z0-9%_-]{30,}$").matches(bearer)) {
                 Log.w(TAG, "manifest 校验失败（bearer 形状异常），放弃写入")
                 return false
@@ -467,6 +469,11 @@ object XApiClient {
             validAnnouncements(json.optJSONArray("announcements"))?.let { list ->
                 prefs().edit().putString("announcements", announcementsToJson(list)).apply()
             }
+            // E-0.1.3 强制更新云控：minVersionCode > 当前 versionCode 时启动全屏更新拦截
+            // （清单缺省该字段 → optInt=0 → 落 0 = 不强制；形状兜底 0..999_999）
+            json.optInt("minVersionCode", 0).takeIf { it in 0..999_999 }?.let { minV ->
+                prefs().edit().putInt("forceMinVersionCode", minV).apply()
+            }
             Log.i(TAG, "manifest 已热更新：$userByScreenName / $userTweets")
             true
         }
@@ -520,6 +527,9 @@ object XApiClient {
 
     private fun bearer(): String =
         prefs().getString("bearer", null)?.ifBlank { null } ?: DEFAULT_BEARER
+
+    /** 云控强制更新门槛（versionCode，0=未启用；无 init 安全读取 0）。 */
+    fun forceUpdateMinVersionCode(): Int = runCatching { prefs().getInt("forceMinVersionCode", 0) }.getOrDefault(0)
 
     // ==================== 云控端点存取（2026-11-21） ====================
 

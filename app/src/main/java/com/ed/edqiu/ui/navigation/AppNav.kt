@@ -90,6 +90,9 @@ private const val OVERLAY_SUBSCRIPTION = "subscription"
 
 @Composable
 fun EdqiuApp(container: AppContainer) {
+    // E-0.1.3 强制更新拦截（云控 minVersionCode）：全屏 Dialog 阻断，无绕过路径。
+    // 未拉过清单/未启用时静默不渲染，零干扰。
+    com.ed.edqiu.ui.components.UpdateGate()
     val themeMode by container.settingsRepository.themeModeFlow
         .collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
     // 2026-10-21 强调色功能已移除：主题全局固定 iOS 绿，不再收集 accentColorFlow
