@@ -37,6 +37,11 @@ import java.util.concurrent.TimeUnit
  * Bluesky 下载通道的媒体 URL 主机失败时按序替换重试；默认空 = 原样下载。
  * 校验不过保留原值。
  *
+ * 2026-11-28 P1-3 加固：fxHosts / bskyEndpoint / bskyMediaHosts 从「任意 https 主机」
+ * 收紧为**域后缀白名单**（内置基准 + 清单 `allowedHostSuffixes` 云控扩展），写入与
+ * 读取双侧过滤；另新增 `engineHashes`（引擎 pinned 哈希）云控通道，供
+ * YtdlpEngineUpdater 镜像降级下载做哈希校验。旧清单（无新字段）完全向后兼容。
+ *
  * 网络要求：api.x.com / x.com 国内不可直连，调用方应传入代理（ProxySettings.toJavaProxy()）；
  * 无代理时本客户端仍会短超时尝试一次，失败按 [XApiError.NO_PROXY] 归类。
  */
@@ -68,6 +73,21 @@ object XApiClient {
      * 改仓库清单即全体切换，无需发版。
      */
     private val DEFAULT_BSKY_MEDIA_HOSTS = emptyList<String>()
+
+    // ============ 域后缀白名单（2026-11-28 P1-3 加固：云控只可换白名单内主机）============
+
+    /**
+     * 域后缀白名单基准（内置常量）：fxHosts 只接受 fxtwitter.com 系主机。
+     * 清单被篡改时推送任意 https 主机重定向全体解析通道的攻击面被关闭——
+     * 云控热更能力保留：`allowedHostSuffixes` 字段可扩展白名单（新后缀由清单下发）。
+     */
+    private val DEFAULT_ALLOWED_FX_SUFFIXES = listOf("fxtwitter.com")
+
+    /** bskyEndpoint 白名单基准：仅 *.bsky.app（公共 AppView 官方域）。 */
+    private val DEFAULT_ALLOWED_BSKY_SUFFIXES = listOf("bsky.app")
+
+    /** bskyMediaHosts 白名单基准：媒体主机替换目标限于 bsky.app / bsky.social 生态域。 */
+    private val DEFAULT_ALLOWED_BSKY_MEDIA_SUFFIXES = listOf("bsky.app", "bsky.social")
 
     /** 远程 manifest（queryId 热更新源）：仓库 main 分支根目录。 */
     private const val MANIFEST_URL =
@@ -404,16 +424,33 @@ object XApiClient {
                 .apply()
             // 2026-11-21 云控扩展：FX 主机列表 + Bluesky 端点（可选字段——清单缺省或
             // 校验不过时保留原值，绝不清空回默认，防误伤已切换的实例）
-            validFxHosts(json.optJSONArray("fxHosts"))?.let { hosts ->
+            // 2026-11-28 P1-3 加固：主机额外受域后缀白名单约束（内置基准 +
+            // 清单 allowedHostSuffixes 云控扩展），白名单外主机整体拒绝（保留原值）
+            val cloudSuffixes = validAllowedHostSuffixes(json.optJSONArray("allowedHostSuffixes"))
+            validFxHosts(
+                json.optJSONArray("fxHosts"),
+                DEFAULT_ALLOWED_FX_SUFFIXES + cloudSuffixes.orEmpty()
+            )?.let { hosts ->
                 prefs().edit().putString("fxHosts", hosts.joinToString("\n")).apply()
             }
-            validBskyEndpoint(json.optString("bskyEndpoint"))?.let { endpoint ->
+            validBskyEndpoint(
+                json.optString("bskyEndpoint"),
+                DEFAULT_ALLOWED_BSKY_SUFFIXES + cloudSuffixes.orEmpty()
+            )?.let { endpoint ->
                 prefs().edit().putString("bskyEndpoint", endpoint).apply()
             }
             // 2026-11-28 云控扩展：Bluesky 媒体直下主机替换列表（可选字段——缺省或校验
             // 不过保留原值；空数组合法 = 显式清空替换行为回直用返回 URL）
-            validBskyMediaHosts(json.optJSONArray("bskyMediaHosts"))?.let { hosts ->
+            validBskyMediaHosts(
+                json.optJSONArray("bskyMediaHosts"),
+                DEFAULT_ALLOWED_BSKY_MEDIA_SUFFIXES + cloudSuffixes.orEmpty()
+            )?.let { hosts ->
                 prefs().edit().putString("bskyMediaHosts", hosts.joinToString("\n")).apply()
+            }
+            // 2026-11-28 云控扩展：引擎 pinned 哈希（version → sha256），镜像降级下载的
+            // 哈希来源（与二进制下载通道分离），缺省或校验不过保留原值
+            validEngineHashes(json.optJSONObject("engineHashes"))?.let { map ->
+                prefs().edit().putString("engineHashes", JSONObject(map).toString()).apply()
             }
             // 2026-11-21 云控扩展：WebDAV 预设覆盖 + 公告（可选字段，缺省或校验不过保留原值）
             validWebdavPresets(json.optJSONArray("webdavPresets"))?.let { overrides ->
@@ -486,68 +523,188 @@ object XApiClient {
 
     // ==================== 云控端点存取（2026-11-21） ====================
 
+    /** 云控白名单扩展（allowedHostSuffixes 落盘值，无 init 安全读取为空）。 */
+    private fun cloudSuffixesSafe(context: Context?): List<String> = runCatching {
+        context?.applicationContext
+            ?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getString("allowedHostSuffixes", null)
+            ?.split('\n')?.map { it.trim() }?.filter { it.isNotBlank() }
+    }.getOrNull().orEmpty()
+
+    /** 云控白名单扩展（init 装配后读取；未装配回空 = 仅内置基准）。 */
+    private fun cloudSuffixes(): List<String> = runCatching {
+        prefs().getString("allowedHostSuffixes", null)
+            ?.split('\n')?.map { it.trim() }?.filter { it.isNotBlank() }
+    }.getOrNull().orEmpty()
+
     /**
      * FXTwitter 兼容 API 主机列表（云控）：下载引擎一 / 元数据 / 画质升级按序回退。
      * 清单 `fxHosts` 校验通过后写入（`\n` 连接），未写入或为空回退内置默认。
+     * 2026-11-28 P1-3：读取时按域后缀白名单过滤——旧版本可能已写入越权主机，
+     * 白名单外条目直接剔除（全被剔除回退内置默认，绝不用越权主机发请求）。
      */
-    fun fxHosts(): List<String> =
-        prefs().getString("fxHosts", null)?.split('\n')
+    fun fxHosts(): List<String> {
+        val stored = prefs().getString("fxHosts", null)?.split('\n')
             ?.map { it.trim() }?.filter { it.isNotBlank() }
             ?.takeIf { it.isNotEmpty() }
-            ?: DEFAULT_FX_HOSTS
+            ?: return DEFAULT_FX_HOSTS
+        val allowed = DEFAULT_ALLOWED_FX_SUFFIXES + cloudSuffixes()
+        return stored.filter { hostMatchesSuffixes(it, allowed) }.ifEmpty { DEFAULT_FX_HOSTS }
+    }
 
-    /** Bluesky 公共 AppView 根地址（云控）：清单 `bskyEndpoint` 校验通过后写入。 */
-    fun bskyEndpoint(): String =
-        prefs().getString("bskyEndpoint", null)?.ifBlank { null } ?: DEFAULT_BSKY_ENDPOINT
+    /**
+     * Bluesky 公共 AppView 根地址（云控）：清单 `bskyEndpoint` 校验通过后写入。
+     * 读取同样过白名单（默认 *.bsky.app）——越权存值回退内置默认。
+     */
+    fun bskyEndpoint(): String {
+        val stored = prefs().getString("bskyEndpoint", null)?.ifBlank { null } ?: return DEFAULT_BSKY_ENDPOINT
+        val allowed = DEFAULT_ALLOWED_BSKY_SUFFIXES + cloudSuffixes()
+        return stored.takeIf { hostMatchesSuffixes(it, allowed) } ?: DEFAULT_BSKY_ENDPOINT
+    }
 
     /**
      * Bluesky 媒体直下主机替换列表（云控，2026-11-28）：清单 `bskyMediaHosts` 校验通过后
-     * 写入（`\n` 连接）。空 = 媒体 URL 原样下载（默认）。
+     * 写入（`\n` 连接）。空 = 媒体 URL 原样下载（默认）。读取过白名单
+     * （bsky.app/bsky.social 生态域），越权条目剔除。
      */
-    fun bskyMediaHosts(): List<String> =
-        prefs().getString("bskyMediaHosts", null)?.split('\n')
+    fun bskyMediaHosts(): List<String> {
+        val stored = prefs().getString("bskyMediaHosts", null)?.split('\n')
             ?.map { it.trim() }?.filter { it.isNotBlank() }
             ?.takeIf { it.isNotEmpty() }
-            ?: DEFAULT_BSKY_MEDIA_HOSTS
+            ?: return DEFAULT_BSKY_MEDIA_HOSTS
+        val allowed = DEFAULT_ALLOWED_BSKY_MEDIA_SUFFIXES + cloudSuffixes()
+        return stored.filter { hostMatchesSuffixes(it, allowed) }
+    }
+
+    /**
+     * 云控 pinned 引擎哈希（安全读取，无需 init 装配）：x_api_manifest.json
+     * `engineHashes` 落盘值（version → sha256 小写 hex）。YtdlpEngineUpdater 镜像
+     * 降级下载的哈希来源（与二进制下载通道分离）。
+     */
+    fun engineHashesSafe(context: Context?): Map<String, String> = runCatching {
+        val raw = context?.applicationContext
+            ?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.getString("engineHashes", null) ?: return@runCatching emptyMap()
+        val obj = JSONObject(raw)
+        val out = mutableMapOf<String, String>()
+        for (key in obj.keys()) {
+            val v = obj.optString(key).trim()
+            if (key.isNotBlank() && Regex("^[0-9a-fA-F]{64}$").matches(v)) {
+                out[key] = v.lowercase()
+            }
+        }
+        out
+    }.getOrDefault(emptyMap())
 
     /**
      * FXTwitter 探针主机（代理测试用，无需 init 装配的轻量读取）：
-     * 优先云控主机，装配未完成时回退内置默认。
+     * 优先云控主机（过白名单），装配未完成时回退内置默认。
      */
     fun fxProbeHost(context: Context?): String {
         val stored = context?.applicationContext
             ?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             ?.getString("fxHosts", null)
-        return stored?.split('\n')?.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?.split('\n')?.map { it.trim() }?.filter { it.isNotBlank() }
+        val allowed = DEFAULT_ALLOWED_FX_SUFFIXES + cloudSuffixesSafe(context)
+        return stored?.firstOrNull { hostMatchesSuffixes(it, allowed) }
             ?: DEFAULT_FX_HOSTS.first()
     }
 
     /**
-     * fxHosts 白名单校验（纯函数，可单测）：https 主机形态（可选端口），1-5 条。
-     * 条目缺失/非法整体返回 null（保留原值，不清空回默认）。
+     * 域后缀匹配（纯函数，可单测）：url 主机（剥端口、大小写归一）恰等后缀或以其
+     * `.后缀` 结尾。`api.fxtwitter.com` 命中 `fxtwitter.com`；`eviltwitter.com`、
+     * `fxtwitter.com.evil.com` 不命中（后缀必须整段匹配）。
      */
-    internal fun validFxHosts(raw: org.json.JSONArray?): List<String>? {
+    internal fun hostMatchesSuffixes(url: String, suffixes: List<String>): Boolean {
+        val host = url.substringAfter("://").substringBefore('/')
+            .substringBefore(':').trim().lowercase()
+        if (host.isEmpty()) return false
+        return suffixes.any { s ->
+            val suffix = s.trim().lowercase()
+            suffix.isNotEmpty() && (host == suffix || host.endsWith(".$suffix"))
+        }
+    }
+
+    /**
+     * 云控白名单扩展校验（纯函数，可单测）：每条为合法域后缀（点分标签，字母数字与
+     * 连字符，无 scheme/端口/路径/通配符），1-20 条，统一归一为小写。
+     * 缺失/空数组/任何一条非法 → null（不扩展白名单，保留已存扩展）。
+     */
+    internal fun validAllowedHostSuffixes(raw: org.json.JSONArray?): List<String>? {
+        raw ?: return null
+        if (raw.length() == 0) return null
+        if (raw.length() > 20) return null
+        val label = Regex("[a-z0-9]([a-z0-9-]*[a-z0-9])?")
+        val shape = Regex("^$label(\\.$label)+$")
+        val out = (0 until raw.length()).mapNotNull { raw.optString(it).ifBlank { null } }
+        if (out.isEmpty()) return null
+        return out.takeIf { list -> list.all { shape.matches(it.trim().lowercase()) } }
+            ?.map { it.trim().lowercase() }
+    }
+
+    /**
+     * fxHosts 白名单校验（纯函数，可单测）：https 主机形态（可选端口）+ **域后缀白名单**
+     * （内置 fxtwitter.com 基准 + 云控 allowedHostSuffixes 扩展），1-5 条。
+     * 条目缺失/非法/越权主机整体返回 null（保留原值，不清空回默认）。
+     */
+    internal fun validFxHosts(
+        raw: org.json.JSONArray?,
+        allowedSuffixes: List<String> = DEFAULT_ALLOWED_FX_SUFFIXES,
+    ): List<String>? {
         raw ?: return null
         if (raw.length() == 0) return null
         val shape = Regex("^https://[A-Za-z0-9.-]+(:\\d{1,5})?$")
         val hosts = (0 until raw.length()).mapNotNull { raw.optString(it).ifBlank { null } }
         if (hosts.isEmpty() || hosts.size > 5) return null
-        return hosts.takeIf { list -> list.all { shape.matches(it) } }
+        return hosts.takeIf { list ->
+            list.all { shape.matches(it) && hostMatchesSuffixes(it, allowedSuffixes) }
+        }
     }
 
-    /** bskyEndpoint 白名单校验（纯函数，可单测）：https 主机形态（可选端口），非法返回 null。 */
-    internal fun validBskyEndpoint(raw: String?): String? {
+    /**
+     * bskyEndpoint 白名单校验（纯函数，可单测）：https 主机形态（可选端口）+
+     * 域后缀白名单（默认仅 *.bsky.app），非法/越权返回 null。
+     */
+    internal fun validBskyEndpoint(
+        raw: String?,
+        allowedSuffixes: List<String> = DEFAULT_ALLOWED_BSKY_SUFFIXES,
+    ): String? {
         val s = raw?.trim().takeIf { !it.isNullOrBlank() } ?: return null
         val shape = Regex("^https://[A-Za-z0-9.-]+(:\\d{1,5})?$")
-        return s.takeIf { shape.matches(it) }
+        return s.takeIf { shape.matches(it) && hostMatchesSuffixes(it, allowedSuffixes) }
     }
 
     /**
      * bskyMediaHosts 白名单校验（纯函数，可单测）：与 [validFxHosts] 同形状
-     * （https 主机 + 可选端口，1-5 条），非法整体 null（保留原值）。
-     * 与 fxHosts 语义差异：条目是媒体 URL 的主机**替换目标**，非 API 实例。
+     * （https 主机 + 可选端口 + 域后缀白名单，基准 bsky.app/bsky.social），非法整体
+     * null（保留原值）。与 fxHosts 语义差异：条目是媒体 URL 的主机**替换目标**，
+     * 非 API 实例。
      */
-    internal fun validBskyMediaHosts(raw: org.json.JSONArray?): List<String>? = validFxHosts(raw)
+    internal fun validBskyMediaHosts(
+        raw: org.json.JSONArray?,
+        allowedSuffixes: List<String> = DEFAULT_ALLOWED_BSKY_MEDIA_SUFFIXES,
+    ): List<String>? = validFxHosts(raw, allowedSuffixes)
+
+    /**
+     * 引擎 pinned 哈希校验（纯函数，可单测）：version → sha256，version 形态宽松
+     * （字母数字._-，≤64 字符——作查找键无注入面），hash 须 64 位 hex（统一小写），
+     * 1-20 条。缺失/空对象/任何一条非法 → null（保留原值）。
+     */
+    internal fun validEngineHashes(raw: org.json.JSONObject?): Map<String, String>? {
+        raw ?: return null
+        if (raw.length() == 0) return null
+        if (raw.length() > 20) return null
+        val verShape = Regex("^[A-Za-z0-9._-]{1,64}$")
+        val hashShape = Regex("^[0-9a-fA-F]{64}$")
+        val out = mutableMapOf<String, String>()
+        for (key in raw.keys()) {
+            if (!verShape.matches(key)) return null
+            val h = raw.optString(key).trim()
+            if (!hashShape.matches(h)) return null
+            out[key] = h.lowercase()
+        }
+        return out
+    }
 
     // ==================== 云控：WebDAV 预设覆盖 + 公告（2026-11-21） ====================
 

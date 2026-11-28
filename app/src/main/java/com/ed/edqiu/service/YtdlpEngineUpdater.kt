@@ -11,6 +11,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
+import java.security.MessageDigest
 
 /**
  * yt-dlp 引擎独立更新器（2026-11-21 轻云控，B+双通道 + LKG 回退门禁）。
@@ -37,6 +38,16 @@ import java.net.URL
  *
  * 校验：zipapp 完整性（≥1MB 下限 + shebang/zip 头 + GitHub 元数据 size 精确一致——
  * 2026-11-21 机器直测：`yt-dlp` 资产 3,073,072 字节，头两字节为 `#!` 的 zipapp）。
+ *
+ * **完整性门禁（2026-11-28 P1-1 加固：哈希校验 + 官方源优先）**：
+ * - yt-dlp 官方 release 每版发布 `SHA2-256SUMS`（全部资产的 sha256 清单，另附 .sig 签名）；
+ * - 期望哈希来源优先级：① 清单/云控 pinned 哈希（x_api_manifest.json `engineHashes`，
+ *   与二进制下载通道分离）> ② 官方 SHA2-256SUMS（**只走官方 github.com 通道**获取，
+ *   镜像 SUMS 与镜像二进制同源可同时篡改，不可信）> ③ 无哈希；
+ * - 官方直连（代理通道）下载成功时信任根 = GitHub TLS，无哈希可放行（等价旧链路）；
+ * - **镜像降级下载必须有期望哈希**：无哈希拒绝安装（安全失败），绝不裸接受镜像文件；
+ * - 哈希不符拒绝安装：不落位、不试运行、保留现有引擎版本；且**不标远端黑名单**——
+ *   镜像可对任意官方版本伪造不符文件，判死会误杀好版本（诱导 DoS）。
  */
 object YtdlpEngineUpdater {
 
@@ -64,7 +75,11 @@ object YtdlpEngineUpdater {
         /** 镜像直链（gh-proxy 前缀同一资产）。 */
         val downloadMirrorUrl: String,
         /** 资产精确字节数（GitHub 元数据）：下载后长度必须一致（防截断/污染，强于魔数校验）。 */
-        val assetSize: Long = 0L
+        val assetSize: Long = 0L,
+        /** pinned sha256（LKG 清单/云控 engineHashes 下发，与下载通道分离；null = 无 pin）。 */
+        val sha256: String? = null,
+        /** 官方 SHA2-256SUMS 资产直链（github.com 官方域名；镜像下载哈希校验的哈希来源）。 */
+        val sha256SumsUrl: String? = null
     )
 
     /** 仓库静态清单的「最后已知可用版本」（LKG）。 */
@@ -72,7 +87,9 @@ object YtdlpEngineUpdater {
         val version: String,
         val downloadUrl: String,
         val downloadMirrorUrl: String,
-        val assetSize: Long
+        val assetSize: Long,
+        /** 清单可选 pinned sha256（`sha256` 字段，64 位 hex；缺省 null = 无 pin，走官方 SUMS）。 */
+        val sha256: String? = null
     )
 
     private const val MIRROR_PREFIX = "https://gh-proxy.com/"
@@ -86,6 +103,12 @@ object YtdlpEngineUpdater {
     private const val YTDLP_BIN_NAME = "yt-dlp"
     /** zipapp 完整性下限：yt-dlp release 资产约 3MB，低于 1MB 必然是截断/列表文本。 */
     private const val MIN_BINARY_BYTES = 1L * 1024 * 1024
+
+    /** 官方 release 全资产 sha256 清单资产名（yt-dlp 每版随发，另附 .sig 签名）。 */
+    private const val SUMS_ASSET_NAME = "SHA2-256SUMS"
+
+    /** sha256 十六进制形状（64 位 hex）。 */
+    private val SHA256_HEX = Regex("^[0-9a-fA-F]{64}$")
 
     /** 仓库内静态 LKG 清单（人工维护，见 engine/ytdlp-manifest.json 的 _doc）。 */
     private const val MANIFEST_URL =
@@ -166,6 +189,13 @@ object YtdlpEngineUpdater {
                         return@runCatching Outcome.KeptCurrent(
                             current ?: "内置版本", release.version
                         )
+                    InstallResult.IntegrityFailed ->
+                        // 哈希门禁拒绝（镜像降级无哈希可依 / 哈希与官方不符）：拒绝安装、
+                        // 保留现有引擎版本。不标黑名单——镜像可对任意官方版本伪造不符
+                        // 文件，判死会把好版本拉黑（诱导 DoS），下轮重试由门禁再拦
+                        return@runCatching Outcome.KeptCurrent(
+                            current ?: "内置版本", release.version
+                        )
                     InstallResult.FailedCanary -> {
                         // 新版本试运行失败：标记黑名单 + 回退仓库 LKG
                         android.util.Log.w(
@@ -185,6 +215,9 @@ object YtdlpEngineUpdater {
         data class Verified(val outcome: Outcome) : InstallResult()
         object FailedCanary : InstallResult()
         object Inconclusive : InstallResult()
+
+        /** 完整性门禁拒绝（无哈希可依 / 哈希不符）：保留现有版本，不判死。 */
+        object IntegrityFailed : InstallResult()
     }
 
     private fun isCanaryInconclusive(error: Throwable?): Boolean {
@@ -206,10 +239,25 @@ object YtdlpEngineUpdater {
      * - 通过 → 写账本返回 Verified(Updated)；
      * - 失败（引擎/产物问题）→ 原样回滚 .prev → FailedCanary（调用方标黑名单+回退 LKG）；
      * - 不可判定（库未初始化/进程中断——与引擎质量无关）→ 原样回滚 → Inconclusive
-     *   （不标黑名单，防止误杀好版本）。
+     *   （不标黑名单，防止误杀好版本）；
+     * - 哈希门禁拒绝（镜像降级无哈希可依 / 产物 sha256 与官方不符）→ IntegrityFailed
+     *   （不落位、不试运行、不判死黑名单——镜像可对任意官方版本伪造不符文件，保留现有版本即可）。
      */
     private fun installAndVerify(context: Context, release: ReleaseInfo): InstallResult {
         val proxy = ProxyPreferences(context).getProxySettings().toJavaProxy()
+        // 期望哈希（P1-1 门禁核心）：pinned（与下载通道分离）> 官方 SHA2-256SUMS > 无。
+        // SUMS 只走官方 github.com 通道获取（不套镜像前缀）——镜像 SUMS 与镜像二进制
+        // 同源可同时篡改，作为哈希来源不可信。
+        val expectedSha = (release.sha256 ?: pinnedSha256(context, release.version))
+            ?: release.sha256SumsUrl?.let { url ->
+                runCatching { parseSha256Sums(fetchText(url, proxy), YTDLP_BIN_NAME) }.getOrElse {
+                    android.util.Log.w(
+                        "YtdlpEngineUpdater",
+                        "官方 SHA2-256SUMS 获取失败：${it.message?.take(120)}"
+                    )
+                    null
+                }
+            }
         var viaMirror = false
         val tmp = File(context.cacheDir, "yt-dlp-update-${System.currentTimeMillis()}.bin")
         try {
@@ -220,11 +268,31 @@ object YtdlpEngineUpdater {
                     "YtdlpEngineUpdater",
                     "代理通道下载失败，回退 gh-proxy 镜像：${e.message}"
                 )
+                // 镜像降级门禁（P1-1）：无期望哈希 = 拒绝安装（安全失败，保留现有
+                // 引擎版本），绝不裸接受镜像文件——镜像可同时篡改 release JSON size
+                // 与二进制
+                if (!allowDownload(viaMirror = true, expectedSha256 = expectedSha)) {
+                    android.util.Log.w(
+                        "YtdlpEngineUpdater",
+                        "镜像降级无可依哈希（无 pinned / 官方 SUMS 不可得），拒绝安装"
+                    )
+                    return InstallResult.IntegrityFailed
+                }
                 downloadTo(release.downloadMirrorUrl, null, tmp)
                 viaMirror = true
             }
 
             validateBinary(tmp, release.assetSize)
+
+            // 哈希校验：有期望哈希即验（官方直连同样验，防 GitHub 单资产被换）。
+            // 不符 → 拒绝安装：不落位、不试运行、保留现有引擎版本
+            if (expectedSha != null && !verifyFileSha256(tmp, expectedSha)) {
+                android.util.Log.w(
+                    "YtdlpEngineUpdater",
+                    "下载产物 sha256 与官方哈希不符（${if (viaMirror) "镜像通道" else "官方通道"}），拒绝安装"
+                )
+                return InstallResult.IntegrityFailed
+            }
 
             val binary = ytdlpBinary(context)
             val prev = File(binary.parentFile, "$YTDLP_BIN_NAME.prev")
@@ -296,7 +364,9 @@ object YtdlpEngineUpdater {
             versionName = lkg.version,
             downloadUrl = lkg.downloadUrl,
             downloadMirrorUrl = lkg.downloadMirrorUrl,
-            assetSize = lkg.assetSize
+            assetSize = lkg.assetSize,
+            sha256 = lkg.sha256 ?: pinnedSha256(context, lkg.version),
+            sha256SumsUrl = sha256SumsUrlFor(lkg.downloadUrl)
         )
         return when (val result = installAndVerify(context, info)) {
             is InstallResult.Verified -> {
@@ -319,7 +389,7 @@ object YtdlpEngineUpdater {
         null
     }
 
-    /** 解析仓库静态清单（纯函数，可单测）：lastKnownGood.version/assetUrl/size。 */
+    /** 解析仓库静态清单（纯函数，可单测）：lastKnownGood.version/assetUrl/size/sha256(可选)。 */
     internal fun parseManifest(body: String): LkgInfo {
         val json = JSONObject(body)
         val lkg = json.optJSONObject("lastKnownGood")
@@ -328,11 +398,16 @@ object YtdlpEngineUpdater {
         require(version.isNotBlank()) { "清单缺少 version" }
         val url = lkg.optString("assetUrl").trim()
         require(url.startsWith("https://")) { "清单 assetUrl 非法" }
+        val sha = lkg.optString("sha256").trim().ifBlank { null }?.let {
+            require(SHA256_HEX.matches(it)) { "清单 sha256 形状非法" }
+            it.lowercase()
+        }
         return LkgInfo(
             version = version.removePrefix("v"),
             downloadUrl = url,
             downloadMirrorUrl = "$MIRROR_PREFIX$url",
-            assetSize = lkg.optLong("size", 0L)
+            assetSize = lkg.optLong("size", 0L),
+            sha256 = sha
         )
     }
 
@@ -358,12 +433,17 @@ object YtdlpEngineUpdater {
             ?: throw IllegalStateException("远端 release 缺少 assets")
         var url: String? = null
         var size = 0L
+        var sumsUrl: String? = null
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
-            if (asset.optString("name") == YTDLP_BIN_NAME) {
-                url = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
-                size = asset.optLong("size", 0L)
-                break
+            when (asset.optString("name")) {
+                YTDLP_BIN_NAME -> {
+                    url = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                    size = asset.optLong("size", 0L)
+                }
+                SUMS_ASSET_NAME -> {
+                    sumsUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                }
             }
         }
         val downloadUrl = requireNotNull(url) { "远端 release 缺少 yt-dlp 资产" }
@@ -372,7 +452,8 @@ object YtdlpEngineUpdater {
             versionName = json.optString("name").ifBlank { tag },
             downloadUrl = downloadUrl,
             downloadMirrorUrl = "$MIRROR_PREFIX$downloadUrl",
-            assetSize = size
+            assetSize = size,
+            sha256SumsUrl = sumsUrl ?: sha256SumsUrlFor(downloadUrl)
         )
     }
 
@@ -413,6 +494,70 @@ object YtdlpEngineUpdater {
         val isZip = head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()
         require(isZipapp || isZip) { "下载产物不是 yt-dlp zipapp/zip 形态，疑似被劫持或返回了错误内容" }
     }
+
+    // ---------- 完整性门禁（2026-11-28 P1-1 加固） ----------
+
+    /**
+     * 哈希门禁决策（纯函数，可单测）：下载通道是否可放行。
+     * 官方直连（viaMirror=false）信任根 = GitHub TLS，无哈希可放行（等价旧链路）；
+     * 镜像通道（viaMirror=true）必须持有可依哈希（pinned > 官方 SUMS），无哈希拒绝
+     * 安装（安全失败）——绝不裸接受镜像文件。
+     */
+    internal fun allowDownload(viaMirror: Boolean, expectedSha256: String?): Boolean =
+        !viaMirror || expectedSha256 != null
+
+    /**
+     * 云控 pinned 引擎哈希（x_api_manifest.json `engineHashes`，version → sha256）。
+     * 哈希来源与二进制下载通道分离：镜像同时篡改 release JSON 与二进制也过不了门禁。
+     */
+    private fun pinnedSha256(context: Context, version: String): String? =
+        com.ed.edqiu.data.xapi.XApiClient.engineHashesSafe(context)[version]
+
+    /**
+     * 官方 release 资产直链 → 同目录 SHA2-256SUMS 直链（纯函数，可单测）。
+     * 仅官方 github.com 域派生——镜像前缀不派生（镜像 SUMS 不可信，绝不作哈希来源）。
+     */
+    internal fun sha256SumsUrlFor(assetUrl: String): String? {
+        val prefix = "https://github.com/"
+        if (!assetUrl.startsWith(prefix)) return null
+        val idx = assetUrl.lastIndexOf('/')
+        if (idx <= prefix.length) return null
+        return assetUrl.substring(0, idx + 1) + SUMS_ASSET_NAME
+    }
+
+    /**
+     * 解析官方 SHA2-256SUMS（纯函数，可单测）：行格式 `<64hex>␠␠<filename>`。
+     * 文件名精确等于 [assetName]（不误中 yt-dlp.exe / yt-dlp.zip 等前缀兄弟资产），
+     * 未命中或哈希形状非法即抛错（调用方 getOrNull 降级为「无官方哈希可依」）。
+     */
+    internal fun parseSha256Sums(body: String, assetName: String): String {
+        for (line in body.lineSequence()) {
+            val parts = line.trim().split(Regex("\\s+"))
+            if (parts.size == 2 && parts[1] == assetName && SHA256_HEX.matches(parts[0])) {
+                return parts[0].lowercase()
+            }
+        }
+        throw IllegalStateException("SHA2-256SUMS 缺少 $assetName 条目或形状非法")
+    }
+
+    /** 文件 sha256（流式，zipapp 约 3MB 开销可忽略）。 */
+    internal fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(128 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** 哈希一致性（大小写不敏感；读文件异常视为不一致——安全失败）。 */
+    internal fun verifyFileSha256(file: File, expectedHex: String): Boolean =
+        runCatching { sha256Hex(file) }.getOrNull()
+            ?.let { it.equals(expectedHex.trim().lowercase(), ignoreCase = true) } == true
 
     /**
      * 双通道版本检查请求（与 AppUpdateService.fetchTextWithFallback 同构）：

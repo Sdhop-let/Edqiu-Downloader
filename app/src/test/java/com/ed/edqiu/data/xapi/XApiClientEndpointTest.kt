@@ -10,9 +10,10 @@ import org.junit.Test
 class XApiClientEndpointTest {
 
     @Test fun validFxHostsAcceptsHttpsHostList() {
-        val raw = JSONArray().put("https://api.fxtwitter.com").put("https://mirror.example.com:8443")
+        // 2026-11-28 P1-3：默认域后缀白名单（fxtwitter.com 系）内主机 + 可选端口
+        val raw = JSONArray().put("https://api.fxtwitter.com").put("https://mirror.fxtwitter.com:8443")
         assertEquals(
-            listOf("https://api.fxtwitter.com", "https://mirror.example.com:8443"),
+            listOf("https://api.fxtwitter.com", "https://mirror.fxtwitter.com:8443"),
             XApiClient.validFxHosts(raw)
         )
     }
@@ -41,11 +42,12 @@ class XApiClientEndpointTest {
     }
 
     @Test fun validBskyMediaHostsAcceptsHttpsHostList() {
-        // E-0.1.3：媒体直下主机替换列表——与 fxHosts 同形状（https 主机 + 可选端口）
+        // E-0.1.3：媒体直下主机替换列表——与 fxHosts 同形状（https 主机 + 可选端口），
+        // 白名单基准 bsky.app / bsky.social 生态域
         assertEquals(
-            listOf("https://bsky.social", "https://mirror.example.com:8443"),
+            listOf("https://cdn.bsky.app", "https://mirror.bsky.social:8443"),
             XApiClient.validBskyMediaHosts(
-                JSONArray().put("https://bsky.social").put("https://mirror.example.com:8443")
+                JSONArray().put("https://cdn.bsky.app").put("https://mirror.bsky.social:8443")
             )
         )
     }
@@ -65,13 +67,13 @@ class XApiClientEndpointTest {
               "schema": 1,
               "bearer": "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
               "queryIds": {"userByScreenName": "sLVLhk0bGj3MVFEKTdax1w", "userTweets": "E3opETHurmVJflFsUBVuUQ"},
-              "fxHosts": ["https://api.fxtwitter.com", "https://api-mirror.example.com"],
+              "fxHosts": ["https://api.fxtwitter.com", "https://api-mirror.fxtwitter.com"],
               "bskyEndpoint": "https://public.api.bsky.app"
             }
         """.trimIndent()
         val json = org.json.JSONObject(body)
         val hosts = XApiClient.validFxHosts(json.optJSONArray("fxHosts"))
-        assertEquals(listOf("https://api.fxtwitter.com", "https://api-mirror.example.com"), hosts)
+        assertEquals(listOf("https://api.fxtwitter.com", "https://api-mirror.fxtwitter.com"), hosts)
         assertEquals("https://public.api.bsky.app", XApiClient.validBskyEndpoint(json.optString("bskyEndpoint")))
     }
 
