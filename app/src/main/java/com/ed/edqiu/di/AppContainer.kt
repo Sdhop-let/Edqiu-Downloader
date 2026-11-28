@@ -35,7 +35,58 @@ class AppContainer(context: Context) {
 
     private val downloadMonitor: DownloadMonitor = DownloadMonitor(context)
 
-    private val downloaderClient: DownloaderClient = DownloaderClient(context.applicationContext)
+    // ================= 阶段 2 步骤⑥：统一下载编排中心装配（唯一切换点） =================
+    // 回滚方式：revert 步骤⑥提交（orchestrator 与引擎 Adapter 与旧链完全解耦）。
+    private val orchestratorInternalDownloader =
+        com.ed.edqiu.downloader.InternalMediaDownloader(context.applicationContext)
+
+    // ytdlp 引擎单实例：X 链与 bsky 视频路共享（进程取消/进度身份一致）
+    private val ytdlpEngine = com.ed.edqiu.orchestrator.adapters.YtdlpEngine(
+        context.applicationContext,
+        orchestratorInternalDownloader,
+    )
+
+    /** 下载编排中心（诊断 UI 直接消费：observeAll/observeTask/engines/resolvers）。 */
+    val downloadOrchestrator: com.ed.edqiu.orchestrator.DefaultDownloadOrchestrator =
+        com.ed.edqiu.orchestrator.DefaultDownloadOrchestrator(
+            engines = listOf(
+                com.ed.edqiu.orchestrator.adapters.FxtwitterEngine(orchestratorInternalDownloader),
+                ytdlpEngine,
+                com.ed.edqiu.orchestrator.adapters.ThirdPartyEngine(
+                    context.applicationContext,
+                    orchestratorInternalDownloader,
+                ),
+                com.ed.edqiu.orchestrator.adapters.BskyDownloadEngine(
+                    context.applicationContext,
+                    orchestratorInternalDownloader,
+                    ytdlpEngine,
+                ),
+            ),
+            resolvers = listOf(
+                com.ed.edqiu.orchestrator.adapters.XPlatformResolver(),
+                com.ed.edqiu.orchestrator.adapters.BskyPlatformResolver(),
+            ),
+            scope = globalIoScope,
+            // P0-2 自救热修（旧 DownloaderClient.kt:277-287 逐条对齐）：每进程一次、
+            // 16KB 内存页设备跳过（ffmpeg 依赖库 4KB 对齐问题，更新必败）；成功清空全部熔断。
+            // 注意 shouldAttemptSelfHeal 的 AtomicBoolean 在编排层判定处已被消费（时序与旧一致）。
+            selfHeal = {
+                val appContext = context.applicationContext
+                if ((appContext as? com.ed.edqiu.TwitterDownloaderApp)?.is16kPageDevice == true) {
+                    com.ed.edqiu.log.EdqiuLog.i("DownloaderClient", "16KB 页设备跳过 yt-dlp self-heal")
+                } else {
+                    runCatching { com.ed.edqiu.service.YoutubeDLService.updateYoutubeDL(appContext) }
+                        .onSuccess {
+                            com.ed.edqiu.downloader.DownloadEngineHealth.clearAll()
+                            com.ed.edqiu.log.EdqiuLog.i("DownloaderClient", "yt-dlp self-heal updated OK, breakers cleared")
+                        }
+                        .onFailure { com.ed.edqiu.log.EdqiuLog.w("DownloaderClient", "yt-dlp self-heal failed", it) }
+                }
+            },
+        )
+
+    private val downloaderClient: DownloaderClient =
+        DownloaderClient(context.applicationContext, downloadOrchestrator)
 
     val linkHistoryRepository: LinkHistoryRepository =
         LinkHistoryRepository(

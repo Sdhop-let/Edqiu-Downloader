@@ -15,6 +15,16 @@ interface PlatformResolver {
     val resolverId: String
     val platform: Platform
 
+    /**
+     * 平台解析是否融合于引擎执行内（波 2 增量属性，默认 false）：
+     * - X：FXTwitter API 解析发生在 [com.ed.edqiu.downloader.InternalMediaDownloader.downloadTweet]
+     *   内部（无独立解析阶段）；
+     * - Bluesky：AppView 解析融合于 bsky 引擎（解析失败的健康记账时序与下载同体，
+     *   DownloaderClient.blueskyDownload:349 口径）——独立 resolve 会造成重复网络请求。
+     * true 时编排层跳过独立 resolve 阶段（MediaInput.expectedMediaKinds 保持空集，只做平台匹配）。
+     */
+    val fusedResolution: Boolean get() = false
+
     /** 平台识别（纯函数口径；波 2 委托 PostUrlParser.parse）。 */
     fun canHandle(rawUrl: String): MatchResult
 

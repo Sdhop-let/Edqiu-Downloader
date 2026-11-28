@@ -116,6 +116,26 @@ object DownloadEngineHealth {
     private fun isEngineUnavailableForTweet(tweetId: String, engine: String): Boolean =
         !isEngineAvailable(engine) || failedBefore(tweetId, engine)
 
+    // ==================== 只读快照访问器（波 2 步骤①，PHASE2_ORCHESTRATOR_DESIGN §5-1） ====================
+    // 仅供 orchestrator/adapters/EngineHealthSnapshotAdapter 做只读映射消费；
+    // 不改变任何判定逻辑、不含任何写路径——record*/mark* 写路径仍只在引擎 Adapter 既有调用点执行。
+    // 回滚方式：删除以下三个函数 + EngineHealthSnapshotAdapter.kt（无任何行为耦合）。
+
+    /** 连续失败次数（只读；未记录=0）。 */
+    fun consecutiveFailuresOf(engine: String): Int = engines[engine]?.consecutiveFailures ?: 0
+
+    /** 最近一次错误摘要（只读；未记录=null）。 */
+    fun lastErrorOf(engine: String): String? = engines[engine]?.lastError
+
+    /** 该引擎 24h 内失败过的帖子 id 集合（只读；过期条目不返回）。 */
+    fun recentFailedPostIds(engine: String): Set<String> {
+        val now = System.currentTimeMillis()
+        return tweetFailures.entries.mapNotNull { (tweetId, failures) ->
+            val at = failures[engine] ?: return@mapNotNull null
+            if (now - at <= TWEET_TTL_MS) tweetId else null
+        }.toSet()
+    }
+
     /** 解除单推文全部引擎亲和记录（不清全局熔断——熔断 10 分钟自愈，24h 亲和才是死锁主因）。 */
     fun clearTweetFailures(tweetId: String) {
         tweetFailures.remove(tweetId)

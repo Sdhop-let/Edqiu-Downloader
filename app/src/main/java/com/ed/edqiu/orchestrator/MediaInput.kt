@@ -24,4 +24,10 @@ data class MediaInput(
      * 空集时只做平台匹配（解析后才知道内容的场景，如 X 混合推文）。
      */
     val expectedMediaKinds: Set<MediaKind> = emptySet(),
+    /**
+     * 帖子作者 handle（波 2 增量字段，带默认值不破坏既有构造点）：
+     * Bluesky=解析出的 handle（编排层 pending 占位任务的 uploader 口径，DownloaderClient.kt:338）；
+     * X=null（pending 任务 uploader 固定 "unknown"，DownloaderClient.kt:115）。
+     */
+    val authorHandle: String? = null,
 )
