@@ -2,7 +2,7 @@
 
 Edqiu 的完整版本历史，倒序排列（最新在上）。
 
-- **当前版本**：E-0.1.2（versionCode 102，2026-11-21，下载链路审计修复 / 遗留项清扫 / yt-dlp 引擎轻云控）
+- **当前版本**：E-0.1.3（versionCode 103，2026-11-29，任务书阶段 0-8 全量升级 / 云控加密 / 强制更新）
 - 本文件是所有已发布版本的**单一历史入口**；各版本的完整说明见 GitHub Release 页。
 - 早期版本的原始说明文件已随仓库重整归档到 [`archive/`](archive/)，此处为合并后的摘要。
 - 应用内「检查更新」读取的是当次 Release 的说明（取自 `RELEASE_NOTES-<版本>.md`），与本文件独立。
@@ -11,6 +11,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 
 | 版本 | 日期 | 主题 |
 |---|---|---|
+| [E-0.1.3](#e013--2026-11-29) | 2026-11-29 | 任务书阶段 0-8 全量升级（媒体域 v18 收藏/合集/标签/查重/回收站 · 统一下载编排+诊断中心 · 播放器队列/进度/手势/PiP · AES-256-GCM 加密备份 · R8 体积 -48%）+ 云控 bearer 加密下发 + minVersionCode 强制更新 |
 | [E-0.1.2](#e012--2026-11-21) | 2026-11-21 | 下载链路全量审计修复（P0 升级器/取消链/标题碰撞/多视频）+ 遗留项全量清扫 + yt-dlp 引擎轻云控（双通道 + 后台自更新 + LKG 门禁回退） |
 | [E-0.1.1](#e011--2026-11-20) | 2026-11-20 | 下载进度回弹根治 + 下载前视频源选型 + 隐私长按状态机修复 + 构建链升级（Gradle 9.9.0 / AGP 9.5.1 / Kotlin 2.4.21） |
 | [E-0.1.0](#e010--2026-11-12) | 2026-11-12 | 版本体系重置 + 下载断网/画质治理 + 隐私文字隐藏 + WebDAV 修复 + 界面精简 |
@@ -47,6 +48,19 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 > 上表覆盖仓库中可追溯的全部发布记录。v1.5.x 系列未单独打正式 tag，与 v1.4.26–v1.4.29 同属一次仓库重整。
 
 ---
+
+## E-0.1.3 · 2026-11-29
+
+**任务书阶段 0-8 全量升级 + 云控加密 + 强制更新**（versionCode 103）
+
+- 安全（P0）：16KB ELF 对齐修复 + 扫描/修复双门禁常驻（CI Linux 适配）；日志脱敏防线（LogRedactor + 7 处泄露点清零）；供应链双加固（引擎哈希门禁）；WebDAV 凭据 AndroidKeyStore 加密旧明文自动迁移。
+- 架构：统一下载编排器接管四引擎（可解释选择策略 + 熔断隔离）；UI 穿透消除（播放器 MediaStore 直调下沉 Repository）；诊断中心（引擎选择/降级原因可查）。
+- 媒体库 v18：收藏 / 合集 / 标签（多对多）/ 智能合集 8 类 / 批量操作 / 回收站（.trash/ 原子移动 + 30 天自动清理 + 删除全链路可恢复）/ SHA-256 + pHash 双层查重（用户自选保留，绝不自动删除）/ 文件缺失标记制 + SAF 重定位。
+- 播放器：播放队列（连播开关 + 来源循环 + 管理 UI）/ 进度持久化（5s 节流 + 智能恢复策略）/ 手势矩阵（双击快进退 / 长按 2x / 滑动 seek / 亮度音量，误触保护默认关）/ 画中画 PiP / 字幕 / 音频焦点。
+- 备份：AES-256-GCM + PBKDF2(210k) 加密备份（恢复口令不落盘）+ 六步恢复向导（原子提交 + 失败回滚）+ 冲突治理；现有 WebDAV 行为不变，加密备份为主动开启能力。
+- 工程：R8 首开——APK 119.88MB → 62.44MB（-48%），DEX 5×62.9MB → 1×7.17MB；发布门禁清单 + CI test/lint 门禁。
+- 云控：`bearer` 改 `enc1:` AES-256-GCM 加密下发（旧明文兼容）；`minVersionCode=103` 强制更新门槛（旧版客户端由公告引导升级）。
+- 测试 88 → 311 用例全绿；完整说明见 [RELEASE_NOTES-E-0.1.3.md](RELEASE_NOTES-E-0.1.3.md) 与 GitHub Release 页。
 
 ## E-0.1.2 · 2026-11-21
 
@@ -94,7 +108,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - 隐私与安全：第三方 API Key 改 SecretBox 加密（自动迁移）/ Cookie 文件用完即删 / release 构建零日志残留
 - 界面与性能：长列表卡顿改善（筛选链缓存 / 排序移出主线程）/ 收件箱红点归属修正 / 播放器手势与进程死亡恢复修复 / 备份纳入订阅配置
 
-完整说明见 [RELEASE_NOTES-1.9.17.md](RELEASE_NOTES-1.9.17.md)。
+完整说明见 [RELEASE_NOTES-1.9.17.md](archive/RELEASE_NOTES-1.9.17.md)。
 
 ## v1.9.16 · 2026-11-07
 
@@ -107,7 +121,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - WebDAV 整传治理：城通「假失败」终局 HEAD 复核 / 详情页「停止本轮」（已传保留）/ per-file 失败隔离续传
 - 捕获链路增强：HyperOS 剪贴板多形态读取 / t.co 短链网络展开兜底 / 裸链与零宽字符容错
 
-完整说明见 [RELEASE_NOTES-1.9.16.md](RELEASE_NOTES-1.9.16.md)。
+完整说明见 [RELEASE_NOTES-1.9.16.md](archive/RELEASE_NOTES-1.9.16.md)。
 
 ## v1.9.15 · 2026-10-25
 
@@ -117,7 +131,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - 三枚图标换新：轮廓/实底成对（Inbox / VideoLibrary / Person）
 - 外壳 50dp 悬浮胶囊、点击区、徽标、按压弹性不变
 
-完整说明见 [RELEASE_NOTES-1.9.15.md](RELEASE_NOTES-1.9.15.md)。
+完整说明见 [RELEASE_NOTES-1.9.15.md](archive/RELEASE_NOTES-1.9.15.md)。
 
 ## v1.9.14 · 2026-10-25
 
@@ -126,7 +140,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - 浅色主题壁纸压白层 0.18→0.35：舞台成为稳定浅色衬底，任意壁纸下黑/灰/绿文字均清晰（灰字/青字看不清的总根源）
 - 浅色主题玻璃卡面 +0.12 白：卡片上的文字获得稳定衬底，壁纸仍透出 50%+
 
-完整说明见 [RELEASE_NOTES-1.9.14.md](RELEASE_NOTES-1.9.14.md)。
+完整说明见 [RELEASE_NOTES-1.9.14.md](archive/RELEASE_NOTES-1.9.14.md)。
 
 ## v1.9.13 · 2026-10-25
 
@@ -137,7 +151,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - onSurfaceVariant 加深/提亮一档（壁纸照片上灰字可读）；我的页菜单副标题与统计标签 +1sp
 - 收件箱统计卡行高 46→54dp（修复第四槽「全部下载」标签被裁）
 
-完整说明见 [RELEASE_NOTES-1.9.13.md](RELEASE_NOTES-1.9.13.md)。
+完整说明见 [RELEASE_NOTES-1.9.13.md](archive/RELEASE_NOTES-1.9.13.md)。
 
 ## v1.9.12 · 2026-10-25
 
@@ -146,7 +160,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - StepShell 内容容器 Box→Column（层叠重叠根因）；引导分支补 EdqiuTheme（Material 默认紫→固定 iOS 配色）；「历史备份」文案去掉已退役的百度/阿里/123
 - 签名与 v1.9.11 相同，可直接覆盖安装
 
-完整说明见 [RELEASE_NOTES-1.9.12.md](RELEASE_NOTES-1.9.12.md)。
+完整说明见 [RELEASE_NOTES-1.9.12.md](archive/RELEASE_NOTES-1.9.12.md)。
 
 ## v1.9.11 · 2026-10-25
 
@@ -155,7 +169,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - debug-fixed 弱口令密钥退役，启用正式密钥（RSA 4096 + SHA256withRSA）；debug 构建同签名（调试机与正式版互可覆盖）
 - GitHub Actions 签名 secrets 已同步更换；旧版无法覆盖升级——先 WebDAV 全量备份再卸载重装（详见 RELEASE_NOTES 迁移步骤）
 
-完整说明见 [RELEASE_NOTES-1.9.11.md](RELEASE_NOTES-1.9.11.md)。
+完整说明见 [RELEASE_NOTES-1.9.11.md](archive/RELEASE_NOTES-1.9.11.md)。
 
 ## v1.9.10 · 2026-10-25
 
@@ -164,7 +178,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - InternalMediaDownloader 路由条件对齐 MediaQualityUpgrader：配 Cookie 时最高 mp4 <2Mbps 即转 yt-dlp（FXTwitter HLS 标记经常缺失是旧窄条件的盲区）
 - 保底：yt-dlp 失败回退内部直下 mp4（allowHlsRouting=false 防死循环；取消不回退）；守卫：纯图片推文/16KB 页机型不路由
 
-完整说明见 [RELEASE_NOTES-1.9.10.md](RELEASE_NOTES-1.9.10.md)。
+完整说明见 [RELEASE_NOTES-1.9.10.md](archive/RELEASE_NOTES-1.9.10.md)。
 
 ## v1.9.9 · 2026-10-24
 
@@ -173,7 +187,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - InboxOverviewCard 玻璃档位 L1→L2：亮壁纸+深色主题下折射层透出亮壁纸洗掉浅色文字（用户实报），L2 表面给文字稳定基座
 - 指标数字 22→20sp，四槽排布防挤
 
-完整说明见 [RELEASE_NOTES-1.9.9.md](RELEASE_NOTES-1.9.9.md)。
+完整说明见 [RELEASE_NOTES-1.9.9.md](archive/RELEASE_NOTES-1.9.9.md)。
 
 ## v1.9.8 · 2026-10-24
 
@@ -184,7 +198,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - **更新器**：授权返回自动恢复安装（挂起标记 + ON_RESUME 恢复）；同版本包复用（完整性校验通过不重下）
 - 实测：存量订阅全量检测「暂无新作品」（转推+已删全过滤）
 
-完整说明见 [RELEASE_NOTES-1.9.8.md](RELEASE_NOTES-1.9.8.md)。
+完整说明见 [RELEASE_NOTES-1.9.8.md](archive/RELEASE_NOTES-1.9.8.md)。
 
 ## v1.9.7 · 2026-10-24
 
@@ -196,7 +210,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - **渲染冻结结案**：无限动画→不空闲→STOP 推迟 20s→生命周期乱序→窗口停绘的根因链闭合；骨架扫光限时 2.5s、定位脉冲限时 3s；STOP 延迟实测降至 0.39s，13 轮锤炼零冻结；自愈时浮层状态可恢复（rememberSaveable）
 - 性能：媒体库网格滚动 jank 1.54%（历史最佳）
 
-完整说明见 [RELEASE_NOTES-1.9.7.md](RELEASE_NOTES-1.9.7.md)。
+完整说明见 [RELEASE_NOTES-1.9.7.md](archive/RELEASE_NOTES-1.9.7.md)。
 
 ## v1.9.6 · 2026-10-24
 
@@ -208,7 +222,7 @@ Edqiu 的完整版本历史，倒序排列（最新在上）。
 - **全项目整改 26 项**：全部下载订阅线越权、详情页实时化、tpapi 进度归并、胶囊撤销按钮（M3 Snackbar 退役）、WebDAV 假成功、Tab 红点救活、订阅作品删除入口、回收站 30 天实装、防重入×2、口径统一、死代码 10+ 项、release/R8 首验
 - **开屏重设计**：液态玻璃舞台开屏（壁纸延续 + 玻璃徽记扫掠 + 一次性动画），Titanic 库全家退役
 
-完整说明见 [RELEASE_NOTES-1.9.6.md](RELEASE_NOTES-1.9.6.md)。
+完整说明见 [RELEASE_NOTES-1.9.6.md](archive/RELEASE_NOTES-1.9.6.md)。
 
 ## v1.9.5 · 2026-10-22
 
