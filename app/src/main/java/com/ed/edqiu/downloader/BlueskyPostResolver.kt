@@ -1,7 +1,7 @@
 package com.ed.edqiu.downloader
 
-import android.util.Log
 import com.ed.edqiu.data.xapi.XApiClient
+import com.ed.edqiu.log.EdqiuLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -52,8 +52,16 @@ object BlueskyPostResolver {
         val medias: List<BskyMedia>,
     )
 
-    /** 帖子不存在/已删除（确定性知识——对应 X 链 TweetGone 语义，不重试）。 */
+    /** 帖子不存在/已删除（确定性知识——对应 X 链 TweetGone 语义，不重试）。
+     *  覆盖场景：AppView 400 InvalidRequest/404、getPosts 返回空命中。私密账号（未登录
+     *  不可见）同样表现为「查无此帖」，与删除帖同路映射，无独立的未授权错误形状。 */
     class PostNotFoundException(message: String) : Exception(message)
+
+    /** 帖子存在但无本帖媒体（纯文字/引用帖/外链卡——确定性知识，不重试）。 */
+    class NoMediaException(message: String) : Exception(message)
+
+    /** AppView 匿名限流（HTTP 429，可退避重试；AppView 公共端点有未登录速率配额）。 */
+    class RateLimitedException(message: String, val retryAfterMs: Long? = null) : Exception(message)
 
     /** 解析失败（网络/代理/结构异常，可重试）。 */
     class ResolveException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -71,7 +79,9 @@ object BlueskyPostResolver {
 
     /**
      * 解析帖子媒体清单。
-     * @throws PostNotFoundException 帖子不存在/删除
+     * @throws PostNotFoundException 帖子不存在/删除/私密不可见
+     * @throws NoMediaException 帖子存在但无本帖媒体（纯文字/引用帖/外链卡）
+     * @throws RateLimitedException AppView 匿名限流（HTTP 429）
      * @throws ResolveException 网络/结构失败
      */
     suspend fun resolve(handle: String, rkey: String, proxyUrl: String?): BskyPostData =
@@ -92,7 +102,7 @@ object BlueskyPostResolver {
             val record = post.optJSONObject("record")
             val medias = extractMedias(post.optJSONObject("embed"))
             if (medias.isEmpty()) {
-                throw ResolveException("帖子中没有任何可下载的图片或视频（纯文字/引用帖）")
+                throw NoMediaException("帖子中没有任何可下载的图片或视频（纯文字/引用帖）")
             }
             BskyPostData(
                 did = did,
@@ -192,6 +202,11 @@ object BlueskyPostResolver {
                     // AppView 对不存在资源返回 400 InvalidRequest + error 字段
                     throw PostNotFoundException("帖子不存在或已被删除（HTTP ${response.code}）")
                 }
+                response.code == 429 -> {
+                    // AppView 匿名限流：retry-after 头可选（秒），缺省 null 交上层退避
+                    val retryAfter = response.header("retry-after")?.toLongOrNull()?.times(1000L)
+                    throw RateLimitedException("AppView $tag HTTP 429（匿名限流）", retryAfter)
+                }
                 !response.isSuccessful -> throw ResolveException("AppView $tag HTTP ${response.code}")
                 else -> runCatching { org.json.JSONObject(text) }.getOrElse {
                     throw ResolveException("AppView $tag 响应非 JSON", it)
@@ -218,7 +233,7 @@ object BlueskyPostResolver {
             }
         }
         if (original != null) {
-            Log.d(TAG, "媒体主机候选：$original → ${candidates.size} 个候选")
+            EdqiuLog.d(TAG, "媒体主机候选：$original → ${candidates.size} 个候选")
         }
         return candidates.distinct()
     }

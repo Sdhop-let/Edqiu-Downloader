@@ -52,8 +52,10 @@ class BskyPlatformResolver : PlatformResolver {
      * AppView 两步解析（resolveHandle→did、getPosts→媒体清单），委托
      * [BlueskyPostResolver.resolve]（did 进程内缓存，不重造）。
      *
-     * @throws BlueskyPostResolver.PostNotFoundException 帖子不存在/删除（编排层映射 PostGone）
-     * @throws BlueskyPostResolver.ResolveException 网络/结构失败（编排层映射 Network/Unknown）
+     * @throws BlueskyPostResolver.PostNotFoundException 帖子不存在/删除/私密不可见（主链路引擎映射 PostGone）
+     * @throws BlueskyPostResolver.NoMediaException 帖子存在但无本帖媒体（主链路引擎映射 NoMedia）
+     * @throws BlueskyPostResolver.RateLimitedException AppView 匿名限流（主链路引擎映射 RateLimited）
+     * @throws BlueskyPostResolver.ResolveException 网络/结构失败（主链路引擎映射 Network/Unknown）
      */
     override suspend fun resolve(input: MediaInput, options: ResolveOptions): ResolveResult {
         val handle = input.authorHandle

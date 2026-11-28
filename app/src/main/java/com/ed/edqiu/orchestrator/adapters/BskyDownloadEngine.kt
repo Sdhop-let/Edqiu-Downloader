@@ -38,6 +38,19 @@ import java.net.SocketTimeoutException
  *   拉流合并（蓝视频转码单画质，无「更高画质源」，不进画质升级器）；
  * - 健康记账：独立 [DownloadEngineHealth.ENGINE_BSKY]，熔断/亲和/取消语义与 X 链同构。
  *
+ * 平台能力画像（任务书 6.2 对照，逐项以真实代码行为为准）：
+ * - 输入类型：仅 bsky.app 帖子页 URL（PostUrlParser.BSKY_POST 规则，handle/did+rkey）；
+ * - 媒体类型：IMAGE（embed.images fullsize 直下）+ VIDEO（PDS blob HLS m3u8，yt-dlp 拉流）；
+ * - 元数据：handle/displayName/avatar/caption/createdAt 随 getPosts 一次带出（sidecar 入库）；
+ * - 认证：无（AppView 公共端点匿名访问，不存 Cookie/Token；私密账号帖子不可见→PostGone 同路）；
+ * - 批量/订阅/分页：引擎只收单帖 rkey；作者时间线枚举在订阅线 SubscriptionManager
+ *   （getAuthorFeed filter=posts_with_media），分页游标未实现（每轮取 TIMELINE_SCAN 条）；
+ * - 质量选项：图片仅 fullsize 单档（ext 按 URL 尾部 @jpeg/@png/@webp 推断）；视频 HLS
+ *   转码单画质，无更高画质源（不进画质升级器）；
+ * - 错误码映射：PostGone/NoMedia/RateLimited/Timeout/Network/Unknown（见 [BskyErrorMapping]
+ *   与 download 内 resolve 异常分支）；
+ * - 条款限制：仅 bsky.app 公开 API/AppView 公共端点能力边界，不做认证绕过（任务书 0.2 规则 8）。
+ *
  * 与旧代码的编排层上移差异（行为等价，时序不变）：
  * - `manual → clearTweetFailures` 与 `allEnginesBlockedForTweet → clear` 两步上移到
  *   编排层链起点（X 链 launchTweet 同构步骤，统一执行）；
@@ -58,6 +71,16 @@ class BskyDownloadEngine(
         engineId = id,
         platforms = setOf(Platform.BLUESKY),
         mediaKinds = setOf(MediaKind.IMAGE, MediaKind.VIDEO),
+        // AppView 公共端点匿名访问，无需登录态（对照 X 链 fxtwitter 同为 false）
+        requiresAuth = false,
+        // 蓝视频 = PDS blob HLS 转码单画质，无「更高画质源」可升档——0 = 档位不适用
+        maxQualityShortEdge = 0,
+        // HLS m3u8 交 yt-dlp `bestvideo+bestaudio/best` 拉流合并（expectedStreams=2）
+        supportsMuxing = true,
+        // 图片直下走 InternalMediaDownloader.downloadFile（≥8MB Range 探测分段续传）
+        supportsRangeResumption = true,
+        // AppView 公共端点存在匿名速率配额（429 已映射 RateLimited），风险低
+        rateLimitRisk = RateLimitRisk.LOW,
     )
 
     override suspend fun preflight(request: DownloadRequest, health: EngineHealthSnapshot): EnginePreflight {
@@ -87,6 +110,21 @@ class BskyDownloadEngine(
                     // 确定性知识：不计引擎失败、不回退（对齐 X 链 TweetGone 口径）
                     health.recordEngineSuccess(id)
                     return EngineResult.Failed(EngineError.PostGone(detail = error.message))
+                }
+                is BlueskyPostResolver.NoMediaException -> {
+                    // 确定性知识（帖子在、只是无本帖媒体）：不计引擎失败、不重试（对齐 PostGone 口径）
+                    health.recordEngineSuccess(id)
+                    return EngineResult.Failed(EngineError.NoMedia(detail = error.message))
+                }
+                is BlueskyPostResolver.RateLimitedException -> {
+                    // 匿名限流：可退避重试，计引擎失败烧熔断记账（manual 口径与其余失败一致）
+                    if (manual) {
+                        health.recordEngineFailure(id, error.message)
+                    }
+                    health.markTweetFailed(rkey, id)
+                    return EngineResult.Failed(
+                        EngineError.RateLimited(detail = error.message, retryAfterMs = error.retryAfterMs)
+                    )
                 }
                 is CancellationException -> return EngineResult.Cancelled
                 else -> {
@@ -267,7 +305,20 @@ class BskyDownloadEngine(
         DownloadCancellation.cancel(TaskIdScheme.ytdlp(requestId))
     }
 
-    private fun classify(message: String, cause: Throwable?): EngineError = when (cause) {
+    private fun classify(message: String, cause: Throwable?): EngineError =
+        BskyErrorMapping.classify(message, cause)
+}
+
+/**
+ * Bluesky 链异常 → [EngineError] 封闭分类（纯函数，独立单测覆盖）。
+ * 映射表（与 resolve/download 两处异常源对齐）：
+ * - [BlueskyPostResolver.PostNotFoundException] 由 download 内特判 → PostGone（不进本函数）；
+ * - [BlueskyPostResolver.NoMediaException] 由 download 内特判 → NoMedia（不进本函数）；
+ * - [BlueskyPostResolver.RateLimitedException] 由 download 内特判 → RateLimited（不进本函数）；
+ * - SocketTimeoutException → Timeout；IOException → Network；其余 → Unknown。
+ */
+internal object BskyErrorMapping {
+    fun classify(message: String, cause: Throwable?): EngineError = when (cause) {
         is SocketTimeoutException -> EngineError.Timeout(detail = message)
         is IOException -> EngineError.Network(detail = message)
         else -> EngineError.Unknown(detail = message, cause = cause)
