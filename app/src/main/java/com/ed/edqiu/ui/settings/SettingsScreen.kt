@@ -136,6 +136,8 @@ object XSection {
 fun SettingsScreen(
     settings: SettingsRepository,
     backupVm: BackupViewModel,
+    /** 阶段 6：加密备份 + 恢复向导（工厂未装配时为 null，分区自动隐藏）。 */
+    encryptedBackupVm: EncryptedBackupViewModel? = null,
     onBack: () -> Unit,
     showBack: Boolean = false,
     section: String? = null,
@@ -660,6 +662,9 @@ fun SettingsScreen(
             lastBackupError?.let {
                 Text("最近错误：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color(0xFFE2E8F0))
+            // ── 阶段 6：加密备份 + 恢复向导（分步状态机；口令不落盘） ──
+            EncryptedBackupSection(encryptedBackupVm)
         }
         }
 

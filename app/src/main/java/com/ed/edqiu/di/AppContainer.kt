@@ -146,6 +146,15 @@ class AppContainer(context: Context) {
             historyDao = database.deletedLinkHistoryDao()
         )
 
+    // 阶段 6（2026-11-29）：加密备份 + 恢复向导编排（Manifest 版本化 / AES-GCM / tombstone）
+    val encryptedBackupManager: com.ed.edqiu.backup.recovery.EncryptedBackupManager by lazy {
+        com.ed.edqiu.backup.recovery.EncryptedBackupManager(
+            context = context.applicationContext,
+            historyBackupRepository = historyBackupRepository,
+            deletedMediaDao = appDatabase.deletedMediaDao(),
+        )
+    }
+
     val linkCaptureCoordinator: LinkCaptureCoordinator =
         LinkCaptureCoordinator(savedLinkRepository)
 

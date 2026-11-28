@@ -25,6 +25,8 @@ class EdqiuViewModelFactory(
     private val linkHistoryRepository: LinkHistoryRepository,
     private val historyBackupRepository: HistoryBackupRepository,
     private val cloudSyncPreferences: CloudSyncPreferences,
+    // 阶段 6：加密备份 + 恢复向导（懒取 container.encryptedBackupManager）
+    private val encryptedBackupManager: com.ed.edqiu.backup.recovery.EncryptedBackupManager? = null,
     // 应用级下载作用域：收件箱/详情页下载执行不随页面销毁中断（退后台继续下载）
     private val downloadScope: kotlinx.coroutines.CoroutineScope,
     private val application: Application
@@ -56,6 +58,14 @@ class EdqiuViewModelFactory(
             modelClass.isAssignableFrom(MediaBackupViewModel::class.java) ->
                 MediaBackupViewModel(
                     application = application,
+                    cloudSyncPreferences = cloudSyncPreferences
+                ) as T
+            // 阶段 6：加密备份 + 恢复向导（分步状态机）
+            encryptedBackupManager != null &&
+                modelClass.isAssignableFrom(com.ed.edqiu.ui.settings.EncryptedBackupViewModel::class.java) ->
+                com.ed.edqiu.ui.settings.EncryptedBackupViewModel(
+                    application = application,
+                    manager = encryptedBackupManager,
                     cloudSyncPreferences = cloudSyncPreferences
                 ) as T
             // 2026-10 作品订阅页（多平台检测中枢 UI）

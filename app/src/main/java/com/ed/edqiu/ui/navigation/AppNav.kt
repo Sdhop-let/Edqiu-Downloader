@@ -169,6 +169,7 @@ fun EdqiuApp(container: AppContainer) {
                         linkHistoryRepository = container.linkHistoryRepository,
                         historyBackupRepository = container.historyBackupRepository,
                         cloudSyncPreferences = container.cloudSyncPreferences,
+                        encryptedBackupManager = container.encryptedBackupManager,
                         downloadScope = container.globalIoScope,
                         application = application
                     )
@@ -389,9 +390,12 @@ fun EdqiuApp(container: AppContainer) {
                                             },
                                             edqiuSettingsContent = { section, onBack, onOpenDiagnostics ->
                                                 val backupVm = viewModel<BackupViewModel>(factory = factory)
+                                                val encryptedBackupVm =
+                                                    viewModel<com.ed.edqiu.ui.settings.EncryptedBackupViewModel>(factory = factory)
                                                 EdqiuSettingsScreen(
                                                     settings = container.settingsRepository,
                                                     backupVm = backupVm,
+                                                    encryptedBackupVm = encryptedBackupVm,
                                                     onBack = onBack,
                                                     showBack = true,
                                                     section = section,
