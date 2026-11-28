@@ -3,6 +3,7 @@
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -10,10 +11,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.ed.edqiu.data.database.DownloadHistoryEntity
 import com.ed.edqiu.data.model.MediaFileTypes
 import com.ed.edqiu.domain.FlagshipDetector
+import com.ed.edqiu.log.EdqiuLog
 import com.ed.edqiu.data.repository.HistoryRepository
 import com.ed.edqiu.ui.player.VideoFirstFrameCache
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +107,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // setPreloadConfiguration / ExoPlayer.PreloadConfiguration 为 media3 @UnstableApi，
+    // 声明性 OptIn（lint UnsafeOptInUsageError），不改运行行为；runCatching 兜底保留
+    @OptIn(UnstableApi::class)
     private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(getApplication<Application>()).build().apply {
         addListener(playerListener)
         // 2026-09-15 v2 批次3（P1-1 旗舰硬件红利）：邻条自动预载——播放列表化后，
@@ -196,7 +202,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             VideoFirstFrameCache.evictExcept(_playerPlaylist.value.mapTo(mutableSetOf()) { it.filePath })
             // 2026-10-03 终验排查日志：占位兜底命中时打印入口串与库列表规模
             if (_playerPlaylist.value.any { it.id == it.filePath }) {
-                android.util.Log.w("PlayerSession", "openPlayer placeholder hit; entry=$entryFilePath, base=${base.size}, filtered=${filtered.size}")
+                EdqiuLog.w("PlayerSession", "openPlayer placeholder hit; entry=$entryFilePath, base=${base.size}, filtered=${filtered.size}")
             }
             playVideo(entryFilePath, autoStart = false)
             // 2026-10-03 终验修复：库流冷启动超时（首装扫描刚入库时常见）会让会话落入

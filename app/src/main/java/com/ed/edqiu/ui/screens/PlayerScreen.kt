@@ -13,6 +13,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutCubic
@@ -104,6 +105,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImagePainter
 import com.ed.edqiu.R
@@ -139,7 +141,6 @@ import kotlin.math.roundToInt
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
  * 播放器屏幕（容器变形转场 + 横向拖拽退场，2026-09-30 v1.6.8 第二版）。
@@ -183,6 +184,7 @@ import java.util.Locale
  * 播放页 → 改绑主播放器，反向切走 → 解绑），主播放器首帧上屏后释放预览。
  * 非旗舰 / 预览未就绪 / 构建失败时完全回退批次E 真帧封面路径，行为零变化。
  */
+@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     playerViewModel: PlayerViewModel,
@@ -664,7 +666,7 @@ fun PlayerScreen(
         val dateMs = current?.publishedAt?.takeIf { it > 0 }
             ?: current?.completedAt?.takeIf { it > 0 }
         if (dateMs != null) {
-            add(SimpleDateFormat("MM-dd", Locale.getDefault()).format(Date(dateMs)))
+            add(SimpleDateFormat("MM-dd", configuration.locales[0]).format(Date(dateMs)))
         }
         // 2026-10-03 终验修正：mediaIndex 全链路 1-based（FXTwitterResolver toFormat(index+1)、
         // 扫描文件名第 N 张），直接展示，不再 +1（否则首图显示成「组内第2个」）
