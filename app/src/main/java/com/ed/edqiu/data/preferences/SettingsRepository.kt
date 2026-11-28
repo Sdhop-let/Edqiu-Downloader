@@ -129,6 +129,27 @@ class SettingsRepository(context: Context) {
     val autoContinueFlow: Flow<Boolean> =
         safeData.map { it[AUTO_CONTINUE] ?: true }
 
+    /**
+     * 播放页手势开关（波2 2026-11-29，默认 OFF = 误触保护第一道）：
+     * 开启后播放页视频区域支持双击快进快退、长按临时 2x、水平拖拽 seek、
+     * 画面上下边缘 20% 竖滑亮度/音量（中部竖滑仍放行翻页）。
+     * 关闭时不拦截任何手势，行为与旧版完全一致。
+     */
+    val playerGesturesFlow: Flow<Boolean> =
+        safeData.map { it[PLAYER_GESTURES] ?: false }
+
+    /**
+     * Home 键进入画中画开关（波2 2026-11-29，默认 ON）：
+     * 播放页按 Home/回桌面时自动进入 PiP 小窗（Android 12+ 生效，
+     * 低版本系统无 autoEnter 能力时自动无效，无副作用）。
+     */
+    val pipEnabledFlow: Flow<Boolean> =
+        safeData.map { it[PIP_ENABLED] ?: true }
+
+    /** 记忆倍速（波2 2026-11-29，默认 1x）：档位选择持久化，重进播放自动恢复。 */
+    val playbackSpeedFlow: Flow<Float> =
+        safeData.map { it[PLAYBACK_SPEED] ?: 1f }
+
     /** Apple 风格悬浮底栏（默认 ON） */
     val floatingTabBarFlow: Flow<Boolean> =
         safeData.map { it[FLOATING_TAB_BAR] ?: true }
@@ -310,6 +331,21 @@ class SettingsRepository(context: Context) {
         editSafe { it[AUTO_CONTINUE] = enabled }
     }
 
+    /** 播放页手势开关（见 playerGesturesFlow 注释） */
+    suspend fun setPlayerGestures(enabled: Boolean) {
+        editSafe { it[PLAYER_GESTURES] = enabled }
+    }
+
+    /** Home 键进入画中画开关（见 pipEnabledFlow 注释） */
+    suspend fun setPipEnabled(enabled: Boolean) {
+        editSafe { it[PIP_ENABLED] = enabled }
+    }
+
+    /** 记忆倍速（见 playbackSpeedFlow 注释） */
+    suspend fun setPlaybackSpeed(speed: Float) {
+        editSafe { it[PLAYBACK_SPEED] = speed }
+    }
+
     suspend fun setFloatingTabBar(enabled: Boolean) {
         editSafe { it[FLOATING_TAB_BAR] = enabled }
     }
@@ -372,6 +408,10 @@ class SettingsRepository(context: Context) {
         private val FLOATING_TAB_BAR = booleanPreferencesKey("floating_tab_bar")
         private val DUAL_PLAYER = booleanPreferencesKey("dual_player")
         private val AUTO_CONTINUE = booleanPreferencesKey("auto_continue")
+        // 波2 播放器（2026-11-29）：手势 / PiP / 记忆倍速
+        private val PLAYER_GESTURES = booleanPreferencesKey("player_gestures")
+        private val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
+        private val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         private val LIQUID_GLASS_ENABLED = booleanPreferencesKey("liquid_glass_enabled")
         private val DISPLAY_SCALE = floatPreferencesKey("display_scale")
         private val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")

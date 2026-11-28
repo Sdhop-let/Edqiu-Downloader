@@ -327,6 +327,8 @@ fun GlassChipButton(
 /**
  * 播放列表 / 操作面板（波1 2026-11-28 扩展）：新增连播开关、连播来源切换与
  * 队列管理列表（上移/下移/移出/清空）。既有动作行与横向选片列表行为零变化。
+ * 波2（2026-11-29）：新增倍速档位行（0.5-3x 持久化）与字幕行
+ *（本地 srt/vtt/ttml 选择附加 + 内嵌字幕轨道开关 + 清除外挂字幕）。
  */
 @Composable
 fun GlassActionsPanel(
@@ -341,6 +343,14 @@ fun GlassActionsPanel(
     onRemoveFromQueue: (DownloadHistoryEntity) -> Unit,
     onMoveQueueItem: (Int, Int) -> Unit,
     onClearQueue: () -> Unit,
+    playbackSpeed: Float,
+    speedOptions: List<Float>,
+    onPlaybackSpeed: (Float) -> Unit,
+    subtitleInfo: com.ed.edqiu.viewmodel.PlayerViewModel.SubtitleInfo?,
+    textTracksDisabled: Boolean,
+    onPickSubtitle: () -> Unit,
+    onClearSubtitle: () -> Unit,
+    onToggleTextTracks: () -> Unit,
     onPlayVideo: (DownloadHistoryEntity) -> Unit,
     onOpenFile: () -> Unit,
     onOpenSource: () -> Unit,
@@ -439,6 +449,48 @@ fun GlassActionsPanel(
                         text = if (queueManagerOpen) "收起队列" else "队列管理",
                         onClick = { queueManagerOpen = !queueManagerOpen },
                         icon = if (queueManagerOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp
+                    )
+                }
+                // 波2 倍速档位行（2026-11-29）：0.5x-3x 档位 chips，选中态高亮，
+                // 选择即持久化（记忆倍速，重进播放自动恢复）；7 档按 4+3 分行防溢出
+                speedOptions.chunked(4).forEach { rowSpeeds ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowSpeeds.forEach { speed ->
+                            val selected = kotlin.math.abs(speed - playbackSpeed) < 0.01f
+                            GlassChipButton(
+                                text = "${speed}x",
+                                onClick = { onPlaybackSpeed(speed) },
+                                highlighted = selected,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                // 波2 字幕行（2026-11-29）：本地字幕选择（srt/vtt/ttml 白名单校验，
+                // 不支持格式由调用方提示）/ 清除外挂 / 内嵌字幕轨道开关
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassChipButton(
+                        text = if (subtitleInfo != null) "字幕·${subtitleInfo.extension}" else "本地字幕",
+                        onClick = onPickSubtitle,
+                        highlighted = subtitleInfo != null
+                    )
+                    if (subtitleInfo != null) {
+                        GlassChipButton(
+                            text = "清除外挂",
+                            onClick = onClearSubtitle,
+                            danger = true
+                        )
+                    }
+                    GlassChipButton(
+                        text = if (textTracksDisabled) "内嵌字幕 关" else "内嵌字幕 开",
+                        onClick = onToggleTextTracks,
+                        highlighted = !textTracksDisabled
                     )
                 }
                 // 队列管理列表（最小可用：上移/下移/移出 + 清空，容量上限内整列展示）

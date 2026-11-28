@@ -1,5 +1,6 @@
 package com.ed.edqiu
 
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -34,6 +35,17 @@ class MainActivity : ComponentActivity() {
     // 2026-10 合规补齐：POST_NOTIFICATIONS（API 33+）此前只声明未申请——备份进度通知被系统静默丢弃
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* 拒绝即无通知，备份照常 */ }
+
+    /**
+     * 阶段 5 波 2：PiP 模式变化 → PlayerPip 状态流（组合侧 rememberIsInPipMode 订阅，
+     * PlayerScreen 据此隐藏自定义控制层）。覆写 Activity 回调而非
+     * ComponentActivity.addOnPictureInPictureModeChangedListener——activity 1.13.0
+     * 二进制无 PictureInPictureModeChangedInfo 类（本地 AAR 实证），覆写为版本无关标准做法。
+     */
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        com.ed.edqiu.ui.player.PlayerPip.onPipModeChanged(isInPictureInPictureMode)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

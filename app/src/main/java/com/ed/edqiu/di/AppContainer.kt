@@ -54,6 +54,11 @@ class AppContainer(context: Context) {
         com.ed.edqiu.data.repository.PlaybackProgressRepository(context.applicationContext)
     }
 
+    /** 波2（2026-11-29）：相册保存仓库（图片会话「保存到相册」MediaStore/MediaScanner 下沉）。 */
+    val gallerySaver: com.ed.edqiu.data.repository.GallerySaver by lazy {
+        com.ed.edqiu.data.repository.GallerySaver(context.applicationContext)
+    }
+
     private val metadataFetcher: MetadataFetcher = MetadataFetcher(context.applicationContext)
 
     private val downloadMonitor: DownloadMonitor = DownloadMonitor(context)

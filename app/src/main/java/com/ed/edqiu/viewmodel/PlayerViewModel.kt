@@ -147,6 +147,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     @OptIn(UnstableApi::class)
     private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(getApplication<Application>()).build().apply {
         addListener(playerListener)
+        // 波2（2026-11-29）：音频焦点 + 拔耳机误触防护 ——
+        // setAudioAttributes(handleAudioFocus=true)：失去焦点（来电/其他 App 播放）自动暂停，
+        // 重获焦点不自动恢复（用户手动续播，对齐主流播放器语义）；
+        // setHandleAudioBecomingNoisy(true)：拔出耳机/断开蓝牙瞬间自动暂停，防外放漏音。
+        // 两者都是 ExoPlayer 引擎内建策略，无需 UI/Service 配合。
+        runCatching {
+            setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                /* handleAudioFocus = */ true
+            )
+            setHandleAudioBecomingNoisy(true)
+        }
         // 2026-09-15 v2 批次3（P1-1 旗舰硬件红利）：邻条自动预载——播放列表化后，
         // ExoPlayer 自动预载相邻播放项（8s 时长预算），上滑切换秒开、无起播黑帧。
         // 预载目标为播放列表邻居，不额外占播放器实例；图片项不在播放列表内（见 ensurePlaylist）。
@@ -203,11 +218,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val autoContinue: StateFlow<Boolean> = settingsRepository.autoContinueFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    /** 波2：播放页手势总开关（设置持久化，默认关 = 误触保护）。 */
+    val gesturesEnabled: StateFlow<Boolean> = settingsRepository.playerGesturesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** 波2：Home 键进入画中画开关（设置持久化，默认开）。 */
+    val pipEnabled: StateFlow<Boolean> = settingsRepository.pipEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    /** 波2：相册保存仓库（UI 穿透下沉——图片会话「保存到相册」经此走数据层）。 */
+    val gallerySaver: com.ed.edqiu.data.repository.GallerySaver get() = appContainer.gallerySaver
+
     init {
         // 波1：自动连播设置常驻收集——监听器回调（非挂起上下文）读内存变量裁决，
         // 不读 stateIn（WhileSubscribed 可能已停collect、value 过期）
         viewModelScope.launch {
             settingsRepository.autoContinueFlow.collect { autoContinueEnabled = it }
+        }
+        // 波2：恢复记忆倍速（DataStore 首读后应用一次到播放器）
+        viewModelScope.launch {
+            settingsRepository.playbackSpeedFlow.collect { speed ->
+                persistedSpeed = speed
+                if (kotlin.math.abs(_playerState.value.playbackSpeed - speed) > 0.01f &&
+                    !_tempSpeedActive.value
+                ) {
+                    applySpeedInternal(speed)
+                }
+            }
         }
         viewModelScope.launch {
             while (true) {
@@ -452,6 +489,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         // 切条后首帧/就绪状态必须重置：封面保持到新条目真画面渲染完成（修复2）
         _playerState.update { it.copy(isReady = false, hasFirstFrame = false) }
+        // Find matching entity or create minimal one（优先会话列表，库列表兜底补全字段）
+        val entity = findEntity(filePath)
         if (index >= 0 && index < exoPlayer.mediaItemCount) {
             if (index != exoPlayer.currentMediaItemIndex || exoPlayer.playbackState == Player.STATE_IDLE) {
                 exoPlayer.seekTo(index, 0L)
@@ -460,13 +499,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             exoPlayer.playWhenReady = autoStart
         } else {
             // 兜底：列表外文件（如刚下载完尚未出现在 Flow 中）单条播放
-            exoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+            exoPlayer.setMediaItem(buildMediaItem(entity))
             exoPlayer.prepare()
             exoPlayer.playWhenReady = autoStart
         }
 
-        // Find matching entity or create minimal one（优先会话列表，库列表兜底补全字段）
-        val entity = findEntity(filePath)
         _playerState.update { it.copy(currentVideo = entity) }
         // 波1：异步恢复上次播放位置（playback_progress；短视频/刚开头/已看完从头）
         scheduleProgressRestore(filePath, entity)
@@ -702,14 +739,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         } else 0L
         val resumeWhenReady = player.playWhenReady
         player.clearMediaItems()
-        queue.forEach { entity ->
-            player.addMediaItem(
-                MediaItem.fromUri(Uri.fromFile(File(entity.filePath)))
-                    .buildUpon()
-                    .setTag(entity.filePath)
-                    .build()
-            )
-        }
+        queue.forEach { entity -> player.addMediaItem(buildMediaItem(entity)) }
         val index = queue.indexOfFirst { it.filePath == resumePath }
         if (index >= 0) {
             player.seekTo(index, resumePos)
@@ -827,13 +857,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val videos = _playerPlaylist.value
         if (exoPlayer.mediaItemCount != videos.size) {
             exoPlayer.clearMediaItems()
-            videos.forEach { entity ->
-                val item = MediaItem.fromUri(Uri.fromFile(File(entity.filePath)))
-                    .buildUpon()
-                    .setTag(entity.filePath)
-                    .build()
-                exoPlayer.addMediaItem(item)
-            }
+            videos.forEach { entity -> exoPlayer.addMediaItem(buildMediaItem(entity)) }
         }
         return videos
     }
@@ -860,16 +884,174 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _playerState.update { it.copy(position = position, duration = duration) }
     }
 
-    fun cyclePlaybackSpeed() {
-        val exoPlayer = obtainPlayer()
-        val nextSpeed = when (_playerState.value.playbackSpeed) {
-            1f -> 1.25f
-            1.25f -> 1.5f
-            1.5f -> 2f
-            else -> 1f
+    /**
+     * 波2（2026-11-29）：本地字幕 —— 为指定条目附加外挂字幕（srt/vtt/ttml）。
+     * MediaItem 构建统一走 buildMediaItem：字幕路径命中时附加 SubtitleConfiguration
+     *（application/x-subrip 或 text/vtt），并请求选中字幕轨道。
+     */
+    data class SubtitleInfo(
+        /** 附加字幕的视频条目路径 */
+        val mediaPath: String,
+        /** 字幕文件 uri（content:// 或 file://） */
+        val subtitleUri: String,
+        /** 字幕文件扩展名（小写） */
+        val extension: String
+    )
+
+    private val _subtitleInfo = MutableStateFlow<SubtitleInfo?>(null)
+    val subtitleInfo: StateFlow<SubtitleInfo?> = _subtitleInfo.asStateFlow()
+
+    /** 内嵌字幕轨道是否禁用（面板开关；false = 显示内嵌字幕）。 */
+    private val _textTracksDisabled = MutableStateFlow(false)
+    val textTracksDisabled: StateFlow<Boolean> = _textTracksDisabled.asStateFlow()
+
+    /** 构建单条 MediaItem：命中字幕记录的条目附加 sidecar 字幕配置。 */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun buildMediaItem(entity: DownloadHistoryEntity): MediaItem {
+        val base = MediaItem.fromUri(Uri.fromFile(File(entity.filePath)))
+            .buildUpon()
+            .setTag(entity.filePath)
+        val sub = _subtitleInfo.value
+        if (sub?.mediaPath == entity.filePath) {
+            val mimeType = when (sub.extension) {
+                "srt" -> androidx.media3.common.MimeTypes.APPLICATION_SUBRIP
+                "ttml" -> androidx.media3.common.MimeTypes.APPLICATION_TTML
+                else -> androidx.media3.common.MimeTypes.TEXT_VTT
+            }
+            base.setSubtitles(
+                listOf(
+                    // media3 1.5.1：setSubtitles 期望 MediaItem.Subtitle（构造器 4 参：
+                    // Uri/mimeType/language/selectionFlags；SubtitleConfiguration.Builder
+                    // 产出的是旧类型，实测类型不匹配）
+                    MediaItem.Subtitle(
+                        Uri.parse(sub.subtitleUri),
+                        mimeType,
+                        "zh",
+                        androidx.media3.common.C.SELECTION_FLAG_DEFAULT
+                    )
+                )
+            )
         }
-        exoPlayer.playbackParameters = PlaybackParameters(nextSpeed)
-        _playerState.update { it.copy(playbackSpeed = nextSpeed) }
+        return base.build()
+    }
+
+    /**
+     * 附加本地字幕（面板文件选择回调）：扩展名白名单校验（srt/vtt/ttml，Media3 内建
+     * 解析器支持范围），通过后记录并重建当前条目 MediaItem（保进度与播放态）。
+     * @return 是否附加成功（失败由 UI 提示「不支持的字幕格式」）。
+     */
+    fun attachLocalSubtitle(mediaPath: String, subtitleUri: String): Boolean {
+        val ext = subtitleUri.substringAfterLast('.', "").lowercase()
+        if (ext !in com.ed.edqiu.domain.PlayerGesturePolicy.SUPPORTED_SUBTITLE_EXTENSIONS) {
+            EdqiuLog.i("PlayerSession", "不支持的字幕格式: .$ext")
+            return false
+        }
+        val entity = _playerState.value.currentVideo ?: return false
+        if (MediaFileTypes.isImageFile(mediaPath)) return false
+        _subtitleInfo.value = SubtitleInfo(mediaPath, subtitleUri, ext)
+        // 重建当前条目（保进度）：syncExoPlaylist 保留 position / playWhenReady
+        if (_playerState.value.currentVideo?.filePath == mediaPath) {
+            syncExoPlaylist()
+            // 附加字幕轨道选择：优先自动；未选中时显式请求文本轨道
+            runCatching {
+                val player = obtainPlayer()
+                if (player.currentTracks.isTypeSupported(androidx.media3.common.C.TRACK_TYPE_TEXT)) {
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                        .build()
+                    _textTracksDisabled.value = false
+                }
+            }
+        }
+        EdqiuLog.i(
+            "PlayerSession",
+            "附加本地字幕: ${mediaPath.substringAfterLast('/')} <- .$ext"
+        )
+        return true
+    }
+
+    /** 清除外挂字幕（重建条目恢复原状）。 */
+    fun clearSubtitle() {
+        if (_subtitleInfo.value == null) return
+        _subtitleInfo.value = null
+        if (_playerState.value.currentVideo != null) syncExoPlaylist()
+    }
+
+    /** 内嵌字幕轨道开关（面板 chip；对齐 setTrackTypeDisabled 语义）。 */
+    fun setTextTracksDisabled(disabled: Boolean) {
+        _textTracksDisabled.value = disabled
+        if (playerReleased) return
+        runCatching {
+            val player = obtainPlayer()
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, disabled)
+                .build()
+        }
+    }
+
+    // ===================== 波2：倍速（2026-11-29） =====================
+
+    /** 倍速档位（0.5x - 3x，与 PlayerGesturePolicy.SPEED_OPTIONS 对齐）。 */
+    val speedOptions: List<Float> = com.ed.edqiu.domain.PlayerGesturePolicy.SPEED_OPTIONS
+
+    /** 记忆倍速（设置持久化；UI 面板展示选中态用）。 */
+    val savedPlaybackSpeed: StateFlow<Float> = settingsRepository.playbackSpeedFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 1f)
+
+    /** 长按临时倍速生效中（浮层与控制层展示用；exitTempSpeed 后归位）。 */
+    private val _tempSpeedActive = MutableStateFlow(false)
+    val tempSpeedActive: StateFlow<Boolean> = _tempSpeedActive.asStateFlow()
+
+    /** 恢复持久化倍速到播放器（init 中读取一次；长按临时倍速结束后也归位到此值）。 */
+    private var persistedSpeed: Float = 1f
+
+    private fun applySpeedInternal(speed: Float) {
+        if (playerReleased) return
+        obtainPlayer().playbackParameters = PlaybackParameters(speed)
+        _playerState.update { it.copy(playbackSpeed = speed) }
+    }
+
+    /** 设定倍速（面板档位选择/循环 chip）：应用 + 持久化。 */
+    fun setPlaybackSpeed(speed: Float) {
+        val valid = speedOptions.firstOrNull { kotlin.math.abs(it - speed) < 0.01f } ?: 1f
+        persistedSpeed = valid
+        _tempSpeedActive.value = false
+        applySpeedInternal(valid)
+        viewModelScope.launch { settingsRepository.setPlaybackSpeed(valid) }
+    }
+
+    /** 倍速循环 chip（旧入口保留）：沿 speedOptions 档位循环并持久化。 */
+    fun cyclePlaybackSpeed() {
+        setPlaybackSpeed(com.ed.edqiu.domain.PlayerGesturePolicy.nextSpeed(_playerState.value.playbackSpeed))
+    }
+
+    /** 长按开始：临时 2x（当前已 ≥2x 时保持不动，松手无副作用）。 */
+    fun enterTempSpeed() {
+        if (_tempSpeedActive.value) return
+        val current = _playerState.value.playbackSpeed
+        if (current >= com.ed.edqiu.domain.PlayerGesturePolicy.TEMP_SPEED) return
+        _tempSpeedActive.value = true
+        applySpeedInternal(com.ed.edqiu.domain.PlayerGesturePolicy.TEMP_SPEED)
+    }
+
+    /** 长按结束：恢复记忆倍速。 */
+    fun exitTempSpeed() {
+        if (!_tempSpeedActive.value) return
+        _tempSpeedActive.value = false
+        applySpeedInternal(persistedSpeed)
+    }
+
+    /** 手势 seek 偏移：当前位置 ± deltaMs（钳制在 [0, duration]）。 */
+    fun seekBy(deltaMs: Long) {
+        if (deltaMs == 0L) return
+        val exoPlayer = obtainPlayer()
+        val duration = exoPlayer.duration
+        if (duration <= 0) return
+        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, duration)
+        exoPlayer.seekTo(target)
+        _playerState.update { it.copy(position = target, duration = duration) }
     }
 
     fun toggleMute() {

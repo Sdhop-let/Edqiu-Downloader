@@ -1,16 +1,12 @@
 ﻿package com.ed.edqiu.ui.screens
 
 import android.app.Activity
-import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -122,18 +118,21 @@ import com.ed.edqiu.ui.components.SmoothAlertDialog
 import com.ed.edqiu.ui.player.GlassActionsPanel
 import com.ed.edqiu.ui.player.GlassImageViewerBar
 import com.ed.edqiu.ui.player.GlassPlayerControls
+import com.ed.edqiu.ui.player.PlayerPip
 import com.ed.edqiu.ui.player.rememberAutoHide
+import com.ed.edqiu.ui.player.rememberIsInPipMode
+import com.ed.edqiu.ui.player.gesture.PlayerGestureFeedback
+import com.ed.edqiu.ui.player.gesture.PlayerGestureFeedbackLayer
+import com.ed.edqiu.ui.player.gesture.playerVideoGestures
 import com.ed.edqiu.ui.util.copyToClipboard
 import com.ed.edqiu.ui.util.openTwitterStatus
 import com.ed.edqiu.viewmodel.HistoryViewModel
 import com.ed.edqiu.viewmodel.PlayerViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.min
@@ -226,6 +225,21 @@ fun PlayerScreen(
     // 波1（2026-11-28）：连播开关与队列来源（操作面板队列控制行展示）
     val autoContinue by playerViewModel.autoContinue.collectAsState()
     val queueSource by playerViewModel.queueSource.collectAsState()
+    // 波2（2026-11-29）：手势开关 / PiP 开关 / 字幕（记忆倍速与临时倍速状态
+    // 由控制层经 playerState.playbackSpeed 实时投影，无需单独收集）
+    val gesturesEnabled by playerViewModel.gesturesEnabled.collectAsState()
+    val pipEnabled by playerViewModel.pipEnabled.collectAsState()
+    val subtitleInfo by playerViewModel.subtitleInfo.collectAsState()
+    val textTracksDisabled by playerViewModel.textTracksDisabled.collectAsState()
+    val inPipMode by rememberIsInPipMode()
+    // 手势反馈浮层状态（持续型随拖拽更新；OneShot 瞬显自动清除）
+    var gestureFeedback by remember { mutableStateOf<PlayerGestureFeedback?>(null) }
+    LaunchedEffect(gestureFeedback) {
+        if (gestureFeedback is PlayerGestureFeedback.OneShot) {
+            kotlinx.coroutines.delay(700L)
+            gestureFeedback = null
+        }
+    }
     val rowState = rememberLazyListState()
     val current = state.currentVideo
     // 2026-09-16 修复「快速滑动回跳第一个视频」：current 不在列表时返回 null（保持 pager
@@ -239,6 +253,9 @@ fun PlayerScreen(
     // 消除旧版视频/图片互切时 AndroidView 反复重建造成的闪屏与比例跳变
     val sessionIsImage = playlist.firstOrNull()?.let { MediaFileTypes.isImageFile(it.filePath) }
         ?: (current?.filePath?.let { MediaFileTypes.isImageFile(it) } ?: false)
+    // PiP 画面宽高（视频显示宽高；实体缺失时 16:9 兜底由 PlayerGesturePolicy 钳制）
+    val pipW = current?.mediaWidth ?: 0
+    val pipH = current?.mediaHeight ?: 0
     val backgroundInteraction = remember { MutableInteractionSource() }
     var pendingDelete by remember { mutableStateOf<DownloadHistoryEntity?>(null) }
     var showActions by remember { mutableStateOf(false) }
@@ -657,6 +674,36 @@ fun PlayerScreen(
     // 旧实现自建 controller 无 Host 渲染，复制/分享/打开等反馈全部静默丢失。
     val notify: (FeedbackKind, String) -> Unit = onFeedback
 
+    // 本地字幕文件选择（波2）：系统文档选择器 → 持久化读权限 → VM 校验附加
+    val subtitlePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val path = state.currentVideo?.filePath
+        if (path != null && !playerViewModel.attachLocalSubtitle(path, uri.toString())) {
+            notify(FeedbackKind.ERROR, "不支持的字幕格式（仅 srt / vtt / ttml）")
+        }
+    }
+
+    // 波2（2026-11-29）：PiP 自动进入参数 —— 播放中（视频会话、未在退场动画中）
+    // 且设置开关开启时允许 Home 手势/桌面键自动进 PiP；退出播放页时清除自动进入
+    //（onDispose 兜底），防止非播放页被自动带入小窗。aspectRatio 按视频显示宽高。
+    LaunchedEffect(pipEnabled, state.isPlaying, sessionIsImage, exiting, pipW, pipH) {
+        val autoEnter = pipEnabled && state.isPlaying && !sessionIsImage && !exiting
+        PlayerPip.updatePipAutoEnter(activity, autoEnter, pipW, pipH)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            PlayerPip.updatePipAutoEnter(activity, false, pipW, pipH)
+        }
+    }
+
     val duration = state.duration.takeIf { it > 0 } ?: ((current?.duration ?: 0L) * 1000L)
     val position = state.position.coerceIn(0L, duration.coerceAtLeast(0L))
     val progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
@@ -805,14 +852,33 @@ fun PlayerScreen(
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val entity = playlist.getOrNull(page)
-                    Box(
-                        modifier = Modifier
+                    // 波2（2026-11-29）手势矩阵：视频页单击/双击/长按/拖拽统一由
+                    // playerVideoGestures 接管（单击仍切控制层；总开关控制增强手势，
+                    // 关闭时增强手势全部放行，行为与旧版一致）；图片页保留旧 clickable。
+                    val pageGestureModifier = if (sessionIsImage) {
+                        Modifier.fillMaxSize().clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { controlsVisible = !controlsVisible }
+                        )
+                    } else {
+                        Modifier
                             .fillMaxSize()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { controlsVisible = !controlsVisible }
+                            .playerVideoGestures(
+                                gesturesEnabled = gesturesEnabled,
+                                privacyActive = privacyBlur,
+                                onSingleTap = { controlsVisible = !controlsVisible },
+                                onDoubleTapSeek = playerViewModel::seekBy,
+                                onTempSpeedStart = playerViewModel::enterTempSpeed,
+                                onTempSpeedEnd = playerViewModel::exitTempSpeed,
+                                onSeekCommit = playerViewModel::seekBy,
+                                currentPositionMs = { playerViewModel.playerState.value.position },
+                                seekDurationMs = { playerViewModel.playerState.value.duration },
+                                onFeedback = { gestureFeedback = it }
                             )
+                    }
+                    Box(
+                        modifier = pageGestureModifier
                             // 隐私模式按住查看（2026-11-07）：纯观察手势不消费事件——
                             // 按住 ≥200ms 临时解除模糊（视频同时起播，松手暂停恢复）；
                             // 快速点按（唤控制层）与图片缩放手势完全不受影响。
@@ -1027,7 +1093,8 @@ fun PlayerScreen(
             // 淡入淡出（固定占位，显隐切换时头像行不跳动）；第二段「详情行」随
             // controlsVisible 淡入淡出。1.5s 自动隐藏仍由上方 rememberAutoHide 驱动
             //（调用未动，头像行不受影响）。
-            Column(
+            // 波2：PiP 小窗模式下整层隐藏，只留视频画面与系统小窗控制。
+            if (!inPipMode) Column(
                 Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
@@ -1280,8 +1347,9 @@ fun PlayerScreen(
             }
 
             // 底部：操作面板 + 控制层（2026-10-02 批次A：图片会话整体替换为图片查看器
-            // 专属底部栏 —— 播放圆钮/控制条/视频动作面板/播放列表横条均不再渲染）
-            Box(
+            // 专属底部栏 —— 播放圆钮/控制条/视频动作面板/播放列表横条均不再渲染）。
+            // 波2：PiP 小窗模式下整层隐藏（系统小窗控制接管）。
+            if (!inPipMode) Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxSize(),
@@ -1298,8 +1366,16 @@ fun PlayerScreen(
                         GlassImageViewerBar(
                             visible = controlsVisible,
                             onSaveToGallery = {
+                                // 波2（2026-11-29）：UI 穿透下沉 —— MediaStore/MediaScanner
+                                // 落到 GallerySaver（data/repository），UI 只传实体拿结果
                                 current?.let { entity ->
-                                    scope.launch { saveImageToGallery(context, entity, notify) }
+                                    scope.launch {
+                                        val ok = playerViewModel.gallerySaver.saveImageToGallery(entity)
+                                        notify(
+                                            if (ok) FeedbackKind.SUCCESS else FeedbackKind.ERROR,
+                                            if (ok) "已保存到相册" else "保存失败"
+                                        )
+                                    }
                                 }
                             },
                             onShare = { current?.let { shareMedia(context, it, notify) } },
@@ -1327,6 +1403,15 @@ fun PlayerScreen(
                                 playerViewModel.moveQueueItem(from, to)
                             },
                             onClearQueue = { playerViewModel.clearQueue() },
+                            // 波2（2026-11-29）：倍速档位 + 字幕（本地外挂/内嵌轨道开关）
+                            playbackSpeed = state.playbackSpeed,
+                            speedOptions = playerViewModel.speedOptions,
+                            onPlaybackSpeed = playerViewModel::setPlaybackSpeed,
+                            subtitleInfo = subtitleInfo,
+                            textTracksDisabled = textTracksDisabled,
+                            onPickSubtitle = { subtitlePicker.launch(arrayOf("*/*")) },
+                            onClearSubtitle = { playerViewModel.clearSubtitle() },
+                            onToggleTextTracks = { playerViewModel.setTextTracksDisabled(!textTracksDisabled) },
                             // 2026-09-16 选片翻页修复：程序化选片必须显式把 pager 滚到目标页
                             //（反向 animate 驱动已删，这里成为唯一翻页入口），落定后由
                             // snapshotFlow 去抖链路自动 playVideo（同路径早退，不重复切换）。
@@ -1399,6 +1484,17 @@ fun PlayerScreen(
                         )
                     }
                 }
+            }
+
+            // 波2（2026-11-29）：手势反馈浮层（MediaGlassSurface 胶囊，居中；
+            // PiP 小窗内不渲染）。持续型随拖拽实时更新，OneShot 由上方 LaunchedEffect 清除
+            if (!inPipMode && gestureFeedback != null) {
+                PlayerGestureFeedbackLayer(
+                    feedback = gestureFeedback,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxSize()
+                )
             }
 
             pendingDelete?.let { entity ->
@@ -1810,77 +1906,9 @@ private fun shareMedia(
     }
 }
 
-// 2026-10-02 批次A：图片会话「保存到相册」—— MediaStore.Images 插入（源为本地文件，
-// MIME 按扩展名映射，gif → image/gif）：API 29+ 走 RELATIVE_PATH "Pictures/Edqiu" +
-// IS_PENDING 两段式写入；低版本走传统落盘 Pictures/Edqiu + MediaStore 登记 + 媒体扫描
-//（WRITE_EXTERNAL_STORAGE 已在清单声明 maxSdkVersion=29）。结果统一走 notify 胶囊反馈。
-@Suppress("DEPRECATION")  // MediaStore.Images.Media.DATA / getExternalStoragePublicDirectory 仅低版本分支使用
-private suspend fun saveImageToGallery(
-    context: Context,
-    entity: DownloadHistoryEntity,
-    notify: (FeedbackKind, String) -> Unit
-) {
-    val file = File(entity.filePath)
-    if (!file.exists()) {
-        notify(FeedbackKind.ERROR, "本地文件不存在")
-        return
-    }
-    runCatching {
-        withContext(Dispatchers.IO) {
-            val resolver = context.contentResolver
-            val mime = MediaFileTypes.mimeTypeForExtension(file.extension)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                // 分区存储：IS_PENDING 占位 → 写入流 → 置 0 转正（相册可见）
-                val target = resolver.insert(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    ContentValues().apply {
-                        put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
-                        put(MediaStore.Images.Media.MIME_TYPE, mime)
-                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Edqiu")
-                        put(MediaStore.Images.Media.IS_PENDING, 1)
-                    }
-                ) ?: error("相册插入失败")
-                resolver.openOutputStream(target)?.use { out ->
-                    file.inputStream().use { it.copyTo(out) }
-                } ?: error("相册输出流打开失败")
-                resolver.update(
-                    target,
-                    ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
-                    null,
-                    null
-                )
-            } else {
-                // 旧版本：落盘 Pictures/Edqiu（重名加时间戳）→ MediaStore 登记 → 扫描
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                    "Edqiu"
-                )
-                if (!dir.exists()) dir.mkdirs()
-                var target = File(dir, file.name)
-                if (target.exists()) {
-                    target = File(
-                        dir,
-                        "${file.nameWithoutExtension}_${System.currentTimeMillis()}.${file.extension}"
-                    )
-                }
-                file.copyTo(target, overwrite = true)
-                resolver.insert(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    ContentValues().apply {
-                        put(MediaStore.Images.Media.DISPLAY_NAME, target.name)
-                        put(MediaStore.Images.Media.MIME_TYPE, mime)
-                        put(MediaStore.Images.Media.DATA, target.absolutePath)
-                    }
-                ) ?: error("相册插入失败")
-                MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf(mime), null)
-            }
-        }
-    }.onSuccess {
-        notify(FeedbackKind.SUCCESS, "已保存到相册")
-    }.onFailure {
-        notify(FeedbackKind.ERROR, "保存失败")
-    }
-}
+// 2026-10-02 批次A：图片会话「保存到相册」—— 波2（2026-11-29）UI 穿透下沉：
+// MediaStore 插入 / 媒体扫描整段实现迁移至 data/repository/GallerySaver
+//（PlayerScreen 不再直调 MediaScannerConnection/MediaStore，阶段 0 审计风险 1 消除）。
 
 private fun sourceUrl(entity: DownloadHistoryEntity): String {
     val tweetId = tweetIdOf(entity)
@@ -1917,6 +1945,14 @@ private fun Activity.setPlayerFullscreen(fullscreen: Boolean) {
     if (fullscreen) {
         // 横屏观看：锁定传感器横屏 + 隐藏状态栏/导航栏（下滑召唤）
         // （requestedOrientation 临时覆盖清单竖屏锁，系统旋转锁关闭也能横屏观看）
+        // 波2（2026-11-29）安全区小补：允许内容延伸进刘海区（SHORT_EDGES），
+        // 消除横屏全屏时刘海侧黑边；退出横屏不改动（App 竖屏无刘海遮挡诉求）
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())

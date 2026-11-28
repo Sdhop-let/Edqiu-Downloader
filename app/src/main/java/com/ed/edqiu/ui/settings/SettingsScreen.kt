@@ -150,6 +150,9 @@ fun SettingsScreen(
     val monitorUri by settings.monitorDirUriFlow.collectAsStateWithLifecycle(initialValue = null)
     // 2026-10-03 批次F 定案：真双播放器开关（默认开；生效还需旗舰硬件，见卡片内说明）
     val dualPlayer by settings.dualPlayerFlow.collectAsStateWithLifecycle(initialValue = true)
+    // 波2（2026-11-29）：播放页手势（默认关=误触保护）与画中画（默认开）开关
+    val playerGestures by settings.playerGesturesFlow.collectAsStateWithLifecycle(initialValue = false)
+    val pipEnabled by settings.pipEnabledFlow.collectAsStateWithLifecycle(initialValue = true)
     val backupDirUri by backupVm.backupDirUri.collectAsStateWithLifecycle()
     val automaticBackup by backupVm.automaticBackup.collectAsStateWithLifecycle()
     val lastBackupAt by backupVm.lastBackupAt.collectAsStateWithLifecycle()
@@ -664,7 +667,7 @@ fun SettingsScreen(
         if (section == null || section == XSection.PLAYBACK) {
         SectionCard(
             title = "播放与媒体库",
-            subtitle = "滑动播放、真双播放器与退场定位",
+            subtitle = "滑动播放、真双播放器、手势与画中画",
             icon = Icons.Filled.SmartDisplay
         ) {
             Text(
@@ -702,6 +705,31 @@ fun SettingsScreen(
                 dualPlayer
             ) {
                 scope.launch { settings.setDualPlayer(it) }
+            }
+            // ── 波2（2026-11-29）：播放页手势（默认关 = 误触保护）──
+            Text(
+                text = "「播放页手势」：双击画面左/右侧快退/快进 10 秒；按住画面临时 2 倍速，" +
+                    "松手恢复；水平拖拽快进快退（预览落点、松手生效）。误触保护：画面上下" +
+                    "边缘各 20% 的竖滑用于调节亮度/音量，画面中部竖滑仍然是切换上/下一条视频；" +
+                    "总开关默认关闭，开启前所有增强手势均不生效、行为与旧版一致。",
+                style = MaterialTheme.typography.bodySmall,
+                color = Muted
+            )
+            Spacer(Modifier.height(4.dp))
+            SwitchRow(
+                "播放页手势（双击快进快退 / 长按倍速 / 拖拽 seek）",
+                "默认关闭；开启后画面中部竖滑仍为切视频",
+                playerGestures
+            ) {
+                scope.launch { settings.setPlayerGestures(it) }
+            }
+            // ── 波2（2026-11-29）：画中画（默认开，Android 12+ autoEnter）──
+            SwitchRow(
+                "播放时按 Home 进入画中画",
+                "播放中回桌面/Home 手势自动切小窗继续播放（窗口比例随视频画面）",
+                pipEnabled
+            ) {
+                scope.launch { settings.setPipEnabled(it) }
             }
         }
         }

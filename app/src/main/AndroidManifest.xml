@@ -83,12 +83,16 @@
              静态 shortcut 由系统以本应用身份拉起，不受 exported=false 影响） -->
         <!-- 2026-10-03 用户定案：App 整体锁定竖屏，不跟随系统自动旋转、不改系统旋转开关；
              播放页全屏横屏由 PlayerScreen 的 requestedOrientation 临时覆盖（SENSOR_LANDSCAPE），
-             退出恢复 PORTRAIT。configChanges 保留，旋转不重建 Activity、不触发 capture() 重复入库 -->
+             退出恢复 PORTRAIT。configChanges 保留，旋转不重建 Activity、不触发 capture() 重复入库。
+             波2（2026-11-29）：播放页画中画 —— supportsPictureInPicture + configChanges 扩展
+            （PiP 窗口尺寸变化走 configuration change 不重建，播放不中断；autoEnterEnabled
+             参数由 PlayerScreen 组合侧经 PlayerPip.updatePipAutoEnter 动态设置） -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="false"
             android:screenOrientation="portrait"
+            android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Edqiu" />
 
         <!-- 2026-10 UX：锁 configChanges——旧实现旋转/分屏重建会重跑 capture()，
