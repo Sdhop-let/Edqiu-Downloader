@@ -182,16 +182,18 @@ fun createWebp16kFixTask(variant: String): TaskProvider<Exec> =
         group = "16kb-compat"
         description = "Replace 4KB-aligned libwebp* libs inside libffmpeg.zip.so ($variant)"
         // mergeXxxNativeLibs 产出 merged_native_libs/<variant>/merge<V>NativeLibs/out
+        // ⚠ variant 子目录与 APK 目录为全小写（AGP 约定，2026-11-29 CI 实证：
+        //   大写路径在 Windows 大小写不敏感被掩盖，Ubuntu 上 fix 静默 no-op + scan 找不到文件）
         dependsOn("merge${variant.replaceFirstChar { it.uppercase() }}NativeLibs")
+        val variantLower = variant.lowercase()
         commandLine(
             "python",
             ffmpegWebp16kFixScript.absolutePath,
             layout.buildDirectory
-                .dir("intermediates/merged_native_libs/$variant/merge${variant.replaceFirstChar { it.uppercase() }}NativeLibs/out")
+                .dir("intermediates/merged_native_libs/$variantLower/merge${variant.replaceFirstChar { it.uppercase() }}NativeLibs/out")
                 .get()
                 .asFile.absolutePath
         )
-        // 目录不存在（首次构建前）时脚本自身以 0 退出，无需额外 onlyIf
         outputs.upToDateWhen { false }
     }
 
@@ -200,11 +202,12 @@ fun createElfScanTask(variant: String): TaskProvider<Exec> =
         group = "16kb-compat"
         description = "Verify all ELF p_align >= 16KB inside $variant APK (nested zips included)"
         dependsOn("assemble${variant.replaceFirstChar { it.uppercase() }}")
+        val variantLower = variant.lowercase()
         commandLine(
             "python",
             elfScanScript.absolutePath,
             layout.buildDirectory
-                .file("outputs/apk/$variant/app-$variant.apk")
+                .file("outputs/apk/$variantLower/app-$variantLower.apk")
                 .get()
                 .asFile.absolutePath
         )

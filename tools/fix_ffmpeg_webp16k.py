@@ -118,12 +118,14 @@ def main():
         sys.exit(2)
     root = Path(sys.argv[1])
     if not root.is_dir():
-        print(f"[webp16k] 目录不存在（未构建过？跳过）: {root}")
-        sys.exit(0)
+        # 2026-11-29 硬失败：mergeNativeLibs 前置任务必然产出此目录，不存在=构建异常
+        # （曾用"静默跳过"——大写路径 bug 在 CI Linux 上导致修复整体 no-op 而门禁仍 PASS）
+        print(f"[webp16k] 目录不存在（构建异常，硬失败）: {root}")
+        sys.exit(2)
     payloads = sorted(root.rglob("libffmpeg.zip.so"))
     if not payloads:
-        print(f"[webp16k] 目录下无 libffmpeg.zip.so（跳过）: {root}")
-        sys.exit(0)
+        print(f"[webp16k] 目录下无 libffmpeg.zip.so（构建异常，硬失败）: {root}")
+        sys.exit(2)
     for p in payloads:
         fix_payload(p)
     sys.exit(0)
