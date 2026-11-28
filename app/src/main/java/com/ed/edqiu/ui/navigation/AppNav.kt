@@ -63,6 +63,8 @@ import com.ed.edqiu.ui.backup.MediaBackupScreen
 import com.ed.edqiu.ui.backup.MediaBackupViewModel
 import com.ed.edqiu.ui.subscription.SubscriptionScreen
 import com.ed.edqiu.ui.subscription.SubscriptionViewModel
+import com.ed.edqiu.ui.screens.diagnostics.DiagnosticsScreen
+import com.ed.edqiu.ui.screens.diagnostics.DiagnosticsViewModel
 import com.ed.edqiu.ui.screens.MineScreen
 import com.ed.edqiu.ui.settings.BackupViewModel
 import com.ed.edqiu.ui.settings.SettingsScreen as EdqiuSettingsScreen
@@ -385,7 +387,7 @@ fun EdqiuApp(container: AppContainer) {
                                             settingsContent = { mineNav ->
                                                 MineScreen(mineNav = mineNav)
                                             },
-                                            edqiuSettingsContent = { section, onBack ->
+                                            edqiuSettingsContent = { section, onBack, onOpenDiagnostics ->
                                                 val backupVm = viewModel<BackupViewModel>(factory = factory)
                                                 EdqiuSettingsScreen(
                                                     settings = container.settingsRepository,
@@ -394,8 +396,19 @@ fun EdqiuApp(container: AppContainer) {
                                                     showBack = true,
                                                     section = section,
                                                     // 2026-10-21 合并：网盘同步分区的「备份中心」入口
-                                                    onOpenMediaBackup = { openOverlay(OVERLAY_MEDIA_BACKUP) }
+                                                    onOpenMediaBackup = { openOverlay(OVERLAY_MEDIA_BACKUP) },
+                                                    // 阶段 2：下载诊断中心入口（更新与工具分区）
+                                                    onOpenDiagnostics = onOpenDiagnostics
                                                 )
+                                            },
+                                            // 下载诊断二级页（任务书 5.5 下载监控中心）。
+                                            // 2026-11-28 装配收尾：接通 container.downloadOrchestrator
+                                            //（AppContainer.kt:50，impl 步骤 ⑥ 交付），任务操作与状态流真实生效；
+                                            // orchestrator 为 null 的"数据源未接线"降级提示由 VM 保留。
+                                            diagnosticsContent = { onBack ->
+                                                val vm: DiagnosticsViewModel =
+                                                    viewModel(factory = DiagnosticsViewModel.factory(orchestrator = container.downloadOrchestrator))
+                                                DiagnosticsScreen(vm = vm, onBack = onBack)
                                             },
                                             onOpenMediaBackup = { openOverlay(OVERLAY_MEDIA_BACKUP) },
                                             onOpenSubscription = { openOverlay(OVERLAY_SUBSCRIPTION) },

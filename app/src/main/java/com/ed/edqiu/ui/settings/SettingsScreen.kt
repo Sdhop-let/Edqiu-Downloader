@@ -140,7 +140,9 @@ fun SettingsScreen(
     showBack: Boolean = false,
     section: String? = null,
     /** 备份中心浮层入口（网盘同步分区里的「同步情况详情」用）。 */
-    onOpenMediaBackup: () -> Unit = {}
+    onOpenMediaBackup: () -> Unit = {},
+    /** 下载诊断中心入口（更新与工具分区行项，阶段 2 任务书 5.5）。 */
+    onOpenDiagnostics: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -282,6 +284,7 @@ fun SettingsScreen(
             onBack = onBack,
             section = section,
             onOpenMediaBackup = onOpenMediaBackup,
+            onOpenDiagnostics = onOpenDiagnostics,
             settings = settings
         )
         return

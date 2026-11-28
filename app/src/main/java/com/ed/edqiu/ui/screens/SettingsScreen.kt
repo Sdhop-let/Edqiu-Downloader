@@ -49,7 +49,9 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VpnLock
 import androidx.compose.material3.RadioButton
@@ -146,6 +148,8 @@ fun DownloaderSettingsPage(
     onBack: () -> Unit,
     section: String? = null,
     onOpenMediaBackup: () -> Unit = {},
+    /** 下载诊断中心入口（阶段 2 任务书 5.5，「更新与工具」分区行项）。 */
+    onOpenDiagnostics: () -> Unit = {},
     settings: SettingsRepository,
 ) {
     val context = LocalContext.current
@@ -731,6 +735,33 @@ fun DownloaderSettingsPage(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 6.dp)
                         )
+                    }
+                    // 下载诊断入口（阶段 2 任务书 5.5 下载监控中心）：
+                    // 任务阶段 / 引擎健康 / 降级链路，跳转 edqiu_diagnostics 二级页
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { onOpenDiagnostics() }
+                    ) {
+                        Icon(Icons.Outlined.TaskAlt, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "下载诊断",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "任务阶段 · 引擎健康 · 降级链路监控",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(Icons.Default.ChevronRight, null, tint = Muted)
                     }
                 }
             }

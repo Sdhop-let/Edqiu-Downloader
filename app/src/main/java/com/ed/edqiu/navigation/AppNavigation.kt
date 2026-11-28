@@ -158,6 +158,8 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     data object Settings : Screen("settings", "我的", EdqiuIcons.Profile)
     /** 二级页：收件箱设置（分组过滤） */
     data object EdqiuSettings : Screen("edqiu_settings", "收件箱设置", Icons.Outlined.Settings)
+    /** 二级页：下载诊断（阶段 2 任务书 5.5 下载监控中心） */
+    data object Diagnostics : Screen("edqiu_diagnostics", "下载诊断", Icons.Outlined.TaskAlt)
     /** 二级页：作者作品 */
     data object Authors : Screen("edqiu_authors", "作者作品", EdqiuIcons.Profile)
 }
@@ -181,7 +183,9 @@ fun AppNavigation(
     inboxContent: (@Composable () -> Unit)? = null,
     trashContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
     settingsContent: (@Composable (mineNav: MineNav) -> Unit)? = null,
-    edqiuSettingsContent: (@Composable (section: String?, onBack: () -> Unit) -> Unit)? = null,
+    edqiuSettingsContent: (@Composable (section: String?, onBack: () -> Unit, onOpenDiagnostics: () -> Unit) -> Unit)? = null,
+    /** 下载诊断二级页（阶段 2 任务书 5.5，设置「更新与工具」入口跳转）。 */
+    diagnosticsContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
     onOpenMediaBackup: (() -> Unit)? = null,
     onOpenSubscription: (() -> Unit)? = null,
     authorsContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
@@ -466,6 +470,12 @@ fun AppNavigation(
                         authorsContent({ navController.popBackStack() })
                     }
                 }
+                // 二级页：下载诊断（任务编排 / 引擎健康 / 降级链路监控中心）
+                if (diagnosticsContent != null) {
+                    composable(Screen.Diagnostics.route) {
+                        diagnosticsContent { navController.popBackStack() }
+                    }
+                }
                 composable(Screen.Settings.route) {
                     // 2026-10-21：settingsContent 是唯一入口（EdqiuApp 恒注入「我的」页），
                     // 原先 else { downloaderSettings() } 的兜底分支永不可达，已随设置页合并删除
@@ -503,7 +513,14 @@ fun AppNavigation(
                 ) { entry ->
                     val section = entry.arguments?.getString("section")?.takeIf { it.isNotBlank() }
                     if (edqiuSettingsContent != null) {
-                        edqiuSettingsContent(section) { navController.popBackStack() }
+                        edqiuSettingsContent(
+                            section,
+                            { navController.popBackStack() },
+                            {
+                                // 「下载诊断」入口（更新与工具分区行项）
+                                navController.navigate(Screen.Diagnostics.route) { launchSingleTop = true }
+                            }
+                        )
                     }
                 }
             }
