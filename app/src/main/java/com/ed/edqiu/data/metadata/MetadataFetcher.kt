@@ -1,6 +1,7 @@
 package com.ed.edqiu.data.metadata
 
 import android.content.Context
+import com.ed.edqiu.log.EdqiuLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -62,7 +63,7 @@ class MetadataFetcher(private val appContext: Context? = null) {
         } catch (e: Exception) {
             // 2026-10-24 审计：此前完全吞错——元数据拉取失败无法排查（上层还包了一层
             // runCatching 静默），补日志（返回值语义不变）
-            android.util.Log.w("MetadataFetcher", "fetch failed: $url", e)
+            EdqiuLog.w("MetadataFetcher", "fetch failed: $url", e)
             return null
         } finally {
             conn.disconnect()

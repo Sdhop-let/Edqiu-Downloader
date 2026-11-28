@@ -3,6 +3,7 @@
 import android.content.Context
 import android.os.Environment
 import android.util.Log
+import com.ed.edqiu.log.EdqiuLog
 import com.ed.edqiu.data.database.AppDatabase
 import com.ed.edqiu.data.database.DownloadHistoryEntity
 import com.ed.edqiu.data.model.MediaFileTypes
@@ -71,7 +72,7 @@ object DirectoryScanner {
                     if (entity != null) {
                         dao.insert(entity)
                         newCount++
-                        Log.d(TAG, "Rebuilt history entry: url=${entity.url}, uploader=${entity.uploader}, mediaType=${entity.mediaType}, mediaIndex=${entity.mediaIndex}, file=${file.name}")
+                        EdqiuLog.d(TAG, "Rebuilt history entry: url=${entity.url}, uploader=${entity.uploader}, mediaType=${entity.mediaType}, mediaIndex=${entity.mediaIndex}, file=${file.name}")
                     } else {
                         skippedCount++
                     }

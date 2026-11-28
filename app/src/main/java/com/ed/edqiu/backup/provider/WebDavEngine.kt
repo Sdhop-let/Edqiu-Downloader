@@ -3,6 +3,7 @@ package com.ed.edqiu.backup.provider
 import android.util.Base64
 import android.util.Log
 import com.ed.edqiu.data.model.MediaFileTypes
+import com.ed.edqiu.log.EdqiuLog
 import com.ed.edqiu.backup.http.toUserMessage
 import com.ed.edqiu.backup.model.BackupException
 import kotlinx.coroutines.Dispatchers
@@ -260,12 +261,12 @@ class WebDavEngine(
                     throw BackupException("WebDAV 存储空间不足（HTTP 507）")
                 }
                 code in 500..599 -> {
-                    Log.w(TAG, "MKCOL 服务端错误 HTTP $code for ${safeUrlForLog(url)} body=$body")
+                    EdqiuLog.w(TAG, "MKCOL 服务端错误 HTTP $code for ${safeUrlForLog(url)} body=$body")
                     throw BackupException("WebDAV 服务端错误（HTTP $code），请稍后重试")
                 }
                 else -> {
                     // 其余非标准状态码：部分服务器对已存在目录返回 301 等变体，宽容放行但留痕
-                    Log.w(TAG, "MKCOL 非标准 HTTP $code for ${safeUrlForLog(url)} body=$body（放行，由后续 PUT 兜底）")
+                    EdqiuLog.w(TAG, "MKCOL 非标准 HTTP $code for ${safeUrlForLog(url)} body=$body（放行，由后续 PUT 兜底）")
                 }
             }
         }
@@ -467,7 +468,7 @@ class WebDavEngine(
                 val elapsed = System.currentTimeMillis() - startedAt
                 if (code !in 200..299) {
                     val body = runCatchingNotCancelled { response.body?.string()?.take(300) }.getOrNull()
-                    Log.w(TAG, "PUT failed HTTP $code (size=$size B, ${elapsed}ms) for ${safeUrlForLog(url)} body=$body")
+                    EdqiuLog.w(TAG, "PUT failed HTTP $code (size=$size B, ${elapsed}ms) for ${safeUrlForLog(url)} body=$body")
                     val reason = when (code) {
                         401, 403 -> "认证失败，请检查账号与密码"
                         404, 409 -> "远程目录不存在，请检查远程目录设置"

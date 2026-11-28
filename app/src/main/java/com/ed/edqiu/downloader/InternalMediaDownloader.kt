@@ -3,6 +3,7 @@
 import android.content.Context
 import android.os.Environment
 import android.util.Log
+import com.ed.edqiu.log.EdqiuLog
 import com.ed.edqiu.data.metadata.CoverStore
 import com.ed.edqiu.data.model.DownloadCancelledException
 import com.ed.edqiu.data.model.DownloadStatus
@@ -398,7 +399,7 @@ class InternalMediaDownloader(private val context: Context) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "视频格式探测失败，保留渐进源: $url", e)
+            EdqiuLog.w(TAG, "视频格式探测失败，保留渐进源: $url", e)
             emptyList()
         } finally {
             cookieFile?.let { runCatching { File(it).delete() } }
@@ -611,7 +612,7 @@ class InternalMediaDownloader(private val context: Context) {
                 else -> null
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Range 探测失败，降级单流下载：$url", e)
+            EdqiuLog.w(TAG, "Range 探测失败，降级单流下载：$url", e)
             null
         } finally {
             connection.disconnect()
@@ -857,7 +858,7 @@ class InternalMediaDownloader(private val context: Context) {
                     // .part ≥ 远端文件（远端被较小版本替换/上轮落位失败残留）→ Range 起点越界
                     // 416，两次重试全 416 永久失败且 .part 永不修复。清零重下（耗一次重试额度）
                     if (code == 416 && resumedBytes > 0L) {
-                        Log.w(TAG, "HTTP 416（.part=$resumedBytes ≥ 远端），清零重下：$url")
+                        EdqiuLog.w(TAG, "HTTP 416（.part=$resumedBytes ≥ 远端），清零重下：$url")
                         part.delete()
                         error("HTTP 416 断点越界，已清零重下")
                     }
@@ -919,7 +920,7 @@ class InternalMediaDownloader(private val context: Context) {
                 } else {
                     e
                 }
-                Log.w(TAG, "下载中断（第 $attempt 次尝试）url=$url 已有 ${part.length()} 字节，将尝试续传", e)
+                EdqiuLog.w(TAG, "下载中断（第 $attempt 次尝试）url=$url 已有 ${part.length()} 字节，将尝试续传", e)
             }
         }
         throw lastError ?: error("下载失败")
