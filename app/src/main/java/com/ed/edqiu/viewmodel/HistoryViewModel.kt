@@ -8,7 +8,6 @@ import com.ed.edqiu.data.database.DownloadHistoryEntity
 import com.ed.edqiu.data.preferences.HiddenHistoryPreferences
 import com.ed.edqiu.data.repository.HistoryRepository
 import com.ed.edqiu.service.DirectoryScanner
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -56,15 +55,22 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
 
     fun deleteHistory(entity: DownloadHistoryEntity, deleteLocalFile: Boolean = false) {        viewModelScope.launch {
             // 2026-10 整改：文件 exists/delete 与偏好写入移出主线程（旧实现 Main 上做磁盘 IO）
-            val deleted = withContext(Dispatchers.IO) {
+            // 阶段4 S5（2026-11-28）红线改造：deleteLocalFile=true 不再 File.delete() 直删，
+            // 统一走媒体回收站（文件+sidecar 移入 .trash/，30 天内可恢复）——
+            // 本入口被媒体库/播放页/下载中心共用，改此处即全链路合规
+            val removed = withContext(Dispatchers.IO) {
                 if (deleteLocalFile) {
-                    val removed = deleteLocalMediaFiles(entity.filePath)
-                    if (removed) {
+                    val trashed = runCatching {
+                        com.ed.edqiu.data.repository.MediaLibRepository(getApplication())
+                            .moveToTrash(listOf(entity))
+                    }.getOrDefault(0)
+                    if (trashed > 0) {
                         hiddenHistoryPreferences.unhide(entity.filePath)
                     } else {
+                        // 移动失败：保守降级为隐藏（与旧行为一致，绝不静默丢文件）
                         hiddenHistoryPreferences.hide(entity.filePath)
                     }
-                    removed
+                    trashed > 0
                 } else {
                     hiddenHistoryPreferences.hide(entity.filePath)
                     false
@@ -151,17 +157,6 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
         } else {
             "时间排序补齐 $backfilled 条 · 画质升级 $upgraded 条"
         }
-    }
-
-        private fun deleteLocalMediaFiles(filePath: String): Boolean {
-        if (filePath.isBlank()) return true
-        return runCatching {
-            val mediaFile = File(filePath)
-            val mediaDeleted = !mediaFile.exists() || mediaFile.delete()
-            val metaFile = File("$filePath.meta.json")
-            if (metaFile.exists()) metaFile.delete()
-            mediaDeleted
-        }.getOrDefault(false)
     }
 }
 

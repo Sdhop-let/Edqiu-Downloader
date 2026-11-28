@@ -179,5 +179,85 @@ interface DownloadHistoryDao {
      */
     @Query(com.ed.edqiu.data.database.media.SmartCollectionQueries.MEDIA_PAGE)
     suspend fun getMediaPage(beforeTime: Long, beforeId: String, limit: Int): List<DownloadHistoryEntity>
+
+    // ── 阶段4 S4（2026-11-28）：过滤/排序 SQL 下推（设计文档 §7 S4）──
+    // 媒体库筛选（收藏 chip 等）与排序从客户端内存过滤迁入 SQL；WHERE 参数 0/空串=该维度不限。
+    // 六个排序维度共用 MEDIA_FILTER_WHERE，仅 ORDER BY 不同（Room 不能参数化 ORDER BY）。
+
+    @Query(
+        "SELECT h.* FROM download_history h " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.MEDIA_FILTER_WHERE + " " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.ORDER_PUBLISH
+    )
+    fun observeMediaFilteredPublish(
+        typeAll: Int, mediaType: String?, favoritesOnly: Int, unorganizedOnly: Int,
+        author: String, minBytes: Long, minDurationMs: Long, minPixels: Long,
+        fromTime: Long, toTime: Long, search: String
+    ): Flow<List<DownloadHistoryEntity>>
+
+    @Query(
+        "SELECT h.* FROM download_history h " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.MEDIA_FILTER_WHERE + " " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.ORDER_DOWNLOAD
+    )
+    fun observeMediaFilteredDownload(
+        typeAll: Int, mediaType: String?, favoritesOnly: Int, unorganizedOnly: Int,
+        author: String, minBytes: Long, minDurationMs: Long, minPixels: Long,
+        fromTime: Long, toTime: Long, search: String
+    ): Flow<List<DownloadHistoryEntity>>
+
+    @Query(
+        "SELECT h.* FROM download_history h " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.MEDIA_FILTER_WHERE + " " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.ORDER_SIZE
+    )
+    fun observeMediaFilteredSize(
+        typeAll: Int, mediaType: String?, favoritesOnly: Int, unorganizedOnly: Int,
+        author: String, minBytes: Long, minDurationMs: Long, minPixels: Long,
+        fromTime: Long, toTime: Long, search: String
+    ): Flow<List<DownloadHistoryEntity>>
+
+    @Query(
+        "SELECT h.* FROM download_history h " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.MEDIA_FILTER_WHERE + " " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.ORDER_DURATION
+    )
+    fun observeMediaFilteredDuration(
+        typeAll: Int, mediaType: String?, favoritesOnly: Int, unorganizedOnly: Int,
+        author: String, minBytes: Long, minDurationMs: Long, minPixels: Long,
+        fromTime: Long, toTime: Long, search: String
+    ): Flow<List<DownloadHistoryEntity>>
+
+    @Query(
+        "SELECT h.* FROM download_history h " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.MEDIA_FILTER_WHERE + " " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.ORDER_RESOLUTION
+    )
+    fun observeMediaFilteredResolution(
+        typeAll: Int, mediaType: String?, favoritesOnly: Int, unorganizedOnly: Int,
+        author: String, minBytes: Long, minDurationMs: Long, minPixels: Long,
+        fromTime: Long, toTime: Long, search: String
+    ): Flow<List<DownloadHistoryEntity>>
+
+    @Query(
+        "SELECT h.* FROM download_history h " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.MEDIA_FILTER_WHERE + " " +
+            com.ed.edqiu.data.database.media.SmartCollectionQueries.ORDER_FAVORITE
+    )
+    fun observeMediaFilteredFavorite(
+        typeAll: Int, mediaType: String?, favoritesOnly: Int, unorganizedOnly: Int,
+        author: String, minBytes: Long, minDurationMs: Long, minPixels: Long,
+        fromTime: Long, toTime: Long, search: String
+    ): Flow<List<DownloadHistoryEntity>>
+
+    /** 智能合集「最近下载」（completedAt 倒序限量）。 */
+    @Query(
+        "SELECT * FROM download_history ORDER BY completedAt DESC LIMIT :limit"
+    )
+    fun observeRecentDownloads(limit: Int): Flow<List<DownloadHistoryEntity>>
+
+    /** 智能合集「重复媒体」候选（pHash 已计算；分组在内存做，真查重 S6 接入后生效）。 */
+    @Query(com.ed.edqiu.data.database.media.SmartCollectionQueries.PHASH_CANDIDATES)
+    fun observePhashCandidates(): Flow<List<DownloadHistoryEntity>>
 }
 

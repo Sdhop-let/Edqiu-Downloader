@@ -44,6 +44,11 @@ class AppContainer(context: Context) {
 
     val deletedMediaDao get() = appDatabase.deletedMediaDao()
 
+    /** 阶段4 S3/S5（2026-11-28）：媒体资源管理中心仓库（合集/标签/批量/回收站）。 */
+    val mediaLibRepository: com.ed.edqiu.data.repository.MediaLibRepository by lazy {
+        com.ed.edqiu.data.repository.MediaLibRepository(context.applicationContext)
+    }
+
     private val metadataFetcher: MetadataFetcher = MetadataFetcher(context.applicationContext)
 
     private val downloadMonitor: DownloadMonitor = DownloadMonitor(context)
@@ -158,5 +163,7 @@ class AppContainer(context: Context) {
         }
         // P2-1 作者订阅轮询（2026-09-15 批次4）：挂载在应用级 IO 作用域，幂等启动
         com.ed.edqiu.service.SubscriptionManager.start(context.applicationContext, globalIoScope)
+        // 阶段4 S5（2026-11-28）：媒体回收站 30 天清理周期 Worker（KEEP 幂等，每日一跑）
+        com.ed.edqiu.background.TrashCleanupWorker.ensureScheduled(context.applicationContext)
     }
 }

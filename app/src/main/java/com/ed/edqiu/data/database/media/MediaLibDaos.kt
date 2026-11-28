@@ -23,6 +23,43 @@ interface MediaCollectionDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(collection: MediaCollectionEntity): Long
 
+    // ── 阶段4 S3（2026-11-28）：合集管理补齐 ──
+    @Query("UPDATE media_collections SET name = :name, updatedAt = :now WHERE id = :id")
+    suspend fun rename(id: Long, name: String, now: Long)
+
+    @Query("UPDATE media_collections SET updatedAt = :now WHERE id = :id")
+    suspend fun touch(id: Long, now: Long)
+
+    /** 成员计数（合集列表角标）。 */
+    @Query(
+        "SELECT collectionId AS collectionId, COUNT(*) AS count " +
+            "FROM collection_media_cross_ref GROUP BY collectionId"
+    )
+    fun observeMemberCounts(): Flow<List<RefCount>>
+
+    /** 单媒体的所属合集（卡片菜单「移出合集」状态）。 */
+    @Query(
+        """
+        SELECT c.* FROM media_collections c
+        JOIN collection_media_cross_ref r ON r.collectionId = c.id
+        WHERE r.mediaId = :mediaId
+        ORDER BY c.name ASC
+        """
+    )
+    fun observeCollectionsForMedia(mediaId: String): Flow<List<MediaCollectionEntity>>
+
+    /** 合集封面缺省候选：最新加入成员的缩略图（用户显式设置的封面走 Repository 偏好层）。 */
+    @Query(
+        """
+        SELECT h.thumbnail FROM download_history h
+        JOIN collection_media_cross_ref r ON r.mediaId = h.id
+        WHERE r.collectionId = :collectionId AND h.thumbnail != ''
+        ORDER BY r.addedAt DESC
+        LIMIT 1
+        """
+    )
+    suspend fun latestMemberThumbnail(collectionId: Long): String?
+
     /** 合集成员（媒体按收藏/时间倒序对齐媒体库排序准则）。 */
     @Query(
         """
@@ -57,6 +94,32 @@ interface MediaTagDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(tag: TagEntity): Long
+
+    // ── 阶段4 S3（2026-11-28）：标签管理补齐 ──
+    @Query("DELETE FROM tags WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    /** 标签使用计数（标签列表角标）。 */
+    @Query(
+        "SELECT tagId AS collectionId, COUNT(*) AS count " +
+            "FROM media_tag_cross_ref GROUP BY tagId"
+    )
+    fun observeUsageCounts(): Flow<List<RefCount>>
+
+    /** 标签成员媒体（点标签看成员）。 */
+    @Query(
+        """
+        SELECT h.* FROM download_history h
+        JOIN media_tag_cross_ref r ON r.mediaId = h.id
+        WHERE r.tagId = :tagId
+        ORDER BY (h.publishedAt IS NULL) ASC, COALESCE(h.publishedAt, h.completedAt) DESC
+        """
+    )
+    fun observeMediaForTag(tagId: Long): Flow<List<com.ed.edqiu.data.database.DownloadHistoryEntity>>
+
+    /** 单媒体当前标签 id 集（打标面板勾选态）。 */
+    @Query("SELECT tagId FROM media_tag_cross_ref WHERE mediaId = :mediaId")
+    suspend fun getTagIdsForMedia(mediaId: String): List<Long>
 
     @Query(
         "INSERT OR IGNORE INTO media_tag_cross_ref (tagId, mediaId) VALUES (:tagId, :mediaId)"
@@ -107,6 +170,10 @@ interface DeletedMediaDao {
     /** 30 天保留期过期清理（EdqiuApplication 启动清理模式扩展点，设计文档 §6.2）。 */
     @Query("DELETE FROM deleted_media WHERE deletedAt < :threshold")
     suspend fun purgeOlderThan(threshold: Long): Int
+
+    /** 阶段4 S5：过期条目清单（Worker 逐条真删文件后清行）。 */
+    @Query("SELECT * FROM deleted_media WHERE deletedAt < :threshold")
+    suspend fun getExpired(threshold: Long): List<DeletedMediaEntity>
 }
 
 /** 智能合集查询定义（8 类，不落表；MediaLibraryHistoryDao 实接线时迁入）。 */
@@ -173,4 +240,41 @@ object SmartCollectionQueries {
         ORDER BY (h.publishedAt IS NULL) ASC, COALESCE(h.publishedAt, h.completedAt) DESC, h.id ASC
         LIMIT :limit
         """
+
+    // ── 阶段4 S4（2026-11-28）：排序/过滤 SQL 下推 ──
+    // 统一过滤 WHERE（h. = download_history 别名；数值 0 / 空串 = 该维度不限）。
+    // 覆盖：类型 / 收藏 / 未整理 / 指定作者 / 时间范围 / 大文件 / 时长 / 分辨率 / 文本搜索。
+    // 与 SmartCollectionQueries 既有定义的语义一致（收藏/未整理/作者/时间范围/大文件/高分辨率）。
+    const val MEDIA_FILTER_WHERE =
+        """
+        WHERE (:typeAll = 1 OR h.mediaType = :mediaType)
+          AND (:favoritesOnly = 0 OR h.isFavorite = 1)
+          AND (:unorganizedOnly = 0 OR (
+                NOT EXISTS (SELECT 1 FROM collection_media_cross_ref r WHERE r.mediaId = h.id)
+                AND NOT EXISTS (SELECT 1 FROM media_tag_cross_ref t WHERE t.mediaId = h.id)))
+          AND (:author = '' OR h.uploader = :author OR h.authorName = :author)
+          AND (:minBytes = 0 OR h.fileSize >= :minBytes)
+          AND (:minDurationMs = 0 OR h.duration >= :minDurationMs)
+          AND (:minPixels = 0 OR (h.mediaWidth IS NOT NULL AND h.mediaHeight IS NOT NULL
+                AND h.mediaWidth * h.mediaHeight >= :minPixels))
+          AND (:fromTime = 0 OR COALESCE(h.publishedAt, h.completedAt) >= :fromTime)
+          AND (:toTime = 0 OR COALESCE(h.publishedAt, h.completedAt) <= :toTime)
+          AND (:search = '' OR h.title LIKE '%' || :search || '%'
+                OR h.uploader LIKE '%' || :search || '%'
+                OR h.filePath LIKE '%' || :search || '%')
+        """
+
+    // 排序维度（Room 无法参数化 ORDER BY，每维度一条常量；与既有排序准则兼容）。
+    const val ORDER_PUBLISH =
+        "ORDER BY (h.publishedAt IS NULL) ASC, COALESCE(h.publishedAt, h.completedAt) DESC, h.id ASC"
+    const val ORDER_DOWNLOAD = "ORDER BY h.completedAt DESC, h.id ASC"
+    const val ORDER_SIZE = "ORDER BY h.fileSize DESC, h.id ASC"
+    const val ORDER_DURATION = "ORDER BY h.duration DESC, h.id ASC"
+    const val ORDER_RESOLUTION =
+        "ORDER BY COALESCE(h.mediaWidth, 0) * COALESCE(h.mediaHeight, 0) DESC, h.id ASC"
+    const val ORDER_FAVORITE =
+        "ORDER BY h.isFavorite DESC, (h.favoritedAt IS NULL) ASC, h.favoritedAt DESC, h.id ASC"
 }
+
+/** 交叉表计数 POJO（合集成员数 / 标签使用数共用；Room 按列名映射）。 */
+data class RefCount(val collectionId: Long, val count: Int)

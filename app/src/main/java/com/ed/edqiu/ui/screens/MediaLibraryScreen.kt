@@ -3,8 +3,9 @@
 import com.ed.edqiu.ui.util.pressableNoRipple
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +26,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.AddToPhotos
+import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -108,11 +114,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.ed.edqiu.data.database.DownloadHistoryEntity
+import com.ed.edqiu.data.database.media.MediaCollectionEntity
 import com.ed.edqiu.data.model.MediaType
+import com.ed.edqiu.data.repository.SMART_HIGH_RESOLUTION_PIXELS
+import com.ed.edqiu.data.repository.SMART_LARGE_FILE_BYTES
+import com.ed.edqiu.data.repository.MediaSort
+import com.ed.edqiu.data.repository.SmartCollection
 import com.ed.edqiu.ui.privacy.LocalPrivacyBlur
 import com.ed.edqiu.ui.privacy.PrivacyGateBox
 import com.ed.edqiu.ui.components.ThumbnailWithFallback
 import com.ed.edqiu.viewmodel.HistoryViewModel
+import com.ed.edqiu.viewmodel.MediaLibViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ed.edqiu.ui.components.EdqiuTextField
 import com.ed.edqiu.ui.components.EdgeFadeEdge
 import com.ed.edqiu.ui.components.EdgeFadeScrim
@@ -153,12 +166,34 @@ private enum class LibraryFilter(val label: String) {
 }
 
 /**
- * 媒体库排序模式（2026-10-24 排序重构）：
- * - DOWNLOAD（默认）：按下载完成时间倒序 + 下载日分组（今天/昨天/日期）——
- *   用户心智=下载管理器「刚下完的在最上」；旧发布时间排序会让今天下载的老作品沉底。
- * - PUBLISH：按发布时间倒序 + 作者·发布日分组（旧默认，保留为可切换项）。
+ * 媒体库排序模式（2026-10-24 排序重构；阶段4 S4 排序维度扩展并下推 SQL）：
+ * - DOWNLOAD（默认）：按下载完成时间倒序——用户心智=下载管理器「刚下完的在最上」。
+ * - PUBLISH：按发布时间倒序（旧默认，保留为可切换项）。
+ * - SIZE/DURATION/RESOLUTION/FAVORITE：阶段4 S4 新增维度，全部按真实数据列 SQL 排序
+ *   （fileSize / duration / mediaWidth*mediaHeight / isFavorite+favoritedAt）。
+ * 点击排序 pill 依次循环，选择持久化。
  */
-enum class LibrarySortMode { DOWNLOAD, PUBLISH }
+enum class LibrarySortMode(val label: String) {
+    DOWNLOAD("按下载时间"),
+    PUBLISH("按发布时间"),
+    SIZE("按大小"),
+    DURATION("按时长"),
+    RESOLUTION("按分辨率"),
+    FAVORITE("按收藏");
+
+    /** 映射到 S4 下推排序枚举（MediaLibRepository.observeMedia 消费）。 */
+    val mediaSort: MediaSort
+        get() = when (this) {
+            DOWNLOAD -> MediaSort.DOWNLOAD_DATE
+            PUBLISH -> MediaSort.PUBLISH_DATE
+            SIZE -> MediaSort.SIZE
+            DURATION -> MediaSort.DURATION
+            RESOLUTION -> MediaSort.RESOLUTION
+            FAVORITE -> MediaSort.FAVORITE
+        }
+
+    fun next(): LibrarySortMode = entries[(ordinal + 1) % entries.size]
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -195,12 +230,16 @@ fun MediaLibraryScreen(
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
     var grouped by remember { mutableStateOf(false) }
     // 2026-10-24 排序重构：默认按下载时间（刚下完的在最上）；选择持久化
+    // 阶段4 S4：排序维度扩展至 6 类（下载/发布/大小/时长/分辨率/收藏），全部下推 SQL
     val sortPrefs = remember { context.getSharedPreferences("media_library_ui", android.content.Context.MODE_PRIVATE) }
     var sortMode by remember {
-        mutableStateOf(if (sortPrefs.getString("sort_mode", null) == "PUBLISH") LibrarySortMode.PUBLISH else LibrarySortMode.DOWNLOAD)
+        mutableStateOf(
+            runCatching { LibrarySortMode.valueOf(sortPrefs.getString("sort_mode", "") ?: "") }
+                .getOrDefault(LibrarySortMode.DOWNLOAD)
+        )
     }
     val onSortToggle = {
-        sortMode = if (sortMode == LibrarySortMode.DOWNLOAD) LibrarySortMode.PUBLISH else LibrarySortMode.DOWNLOAD
+        sortMode = sortMode.next()
         sortPrefs.edit().putString("sort_mode", sortMode.name).apply()
     }
     // 2026-09-15 v2 批次5（P1-4 文本语义搜索）：文案/作者/文件名模糊搜索
@@ -208,6 +247,120 @@ fun MediaLibraryScreen(
     var searchQuery by remember { mutableStateOf("") }
     // 2026-09-15 v2 批次3（P1-4① pHash 查重）
     var showDuplicates by remember { mutableStateOf(false) }
+
+    // ══ 阶段4 S3/S4/S5：合集/标签/智能合集/批量/回收站 ══
+    val mediaLibVm: MediaLibViewModel = viewModel()
+    val mediaItems by mediaLibVm.mediaList.collectAsStateWithLifecycle()
+    val collections by mediaLibVm.collections.collectAsStateWithLifecycle()
+    val memberCounts by mediaLibVm.memberCounts.collectAsStateWithLifecycle()
+    val collectionCovers by mediaLibVm.collectionCovers.collectAsStateWithLifecycle()
+    val tagList by mediaLibVm.tags.collectAsStateWithLifecycle()
+    val tagCounts by mediaLibVm.tagCounts.collectAsStateWithLifecycle()
+    val trashEntries by mediaLibVm.trash.collectAsStateWithLifecycle()
+
+    var showCollectionsSheet by remember { mutableStateOf(false) }
+    // 合集面板点选动作：null=浏览模式；非空=选择目标执行（单媒体加入/批量加入）
+    var collectionsPickAction by remember { mutableStateOf<((MediaCollectionEntity) -> Unit)?>(null) }
+    var showTagsSheet by remember { mutableStateOf(false) }
+    // 标签面板模式：tagsSheetMediaId 非空=单媒体打标；tagsPickAction 非空=批量打标；均空=筛选
+    var tagsSheetMediaId by remember { mutableStateOf<String?>(null) }
+    var tagsPickAction by remember { mutableStateOf<((com.ed.edqiu.data.database.media.TagEntity) -> Unit)?>(null) }
+    var showTrash by remember { mutableStateOf(false) }
+    var showAuthorPicker by remember { mutableStateOf(false) }
+    var showTimeRangePicker by remember { mutableStateOf(false) }
+    var authorPickerCandidates by remember { mutableStateOf<List<String>>(emptyList()) }
+    // 当前浏览视图标题（合集名 / 智能合集名），非空时显示浏览横幅
+    var browsingLabel by remember { mutableStateOf<String?>(null) }
+    var activeCollection by remember { mutableStateOf<MediaCollectionEntity?>(null) }
+
+    // ── S5 多选模式 ──
+    var selectionMode by remember { mutableStateOf(false) }
+    val selectedIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedIds.clear()
+    }
+
+    // 操作反馈 → 消息条
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        mediaLibVm.events.collect { message ->
+            syncMessage = message
+            delay(3200)
+            if (syncMessage == message) syncMessage = null
+        }
+    }
+    // 筛选/搜索/排序 → S4 SQL 下推
+    androidx.compose.runtime.LaunchedEffect(filter) {
+        mediaLibVm.updateQuery { q ->
+            when (filter) {
+                LibraryFilter.ALL -> q.copy(mediaType = null, favoritesOnly = false)
+                LibraryFilter.VIDEO -> q.copy(mediaType = MediaType.VIDEO, favoritesOnly = false)
+                LibraryFilter.IMAGE -> q.copy(mediaType = MediaType.IMAGE, favoritesOnly = false)
+                LibraryFilter.FAVORITES -> q.copy(mediaType = null, favoritesOnly = true)
+            }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(searchQuery) {
+        mediaLibVm.updateQuery { it.copy(search = searchQuery.trim()) }
+    }
+    androidx.compose.runtime.LaunchedEffect(sortMode) {
+        mediaLibVm.updateQuery { it.copy(sort = sortMode.mediaSort) }
+    }
+
+    // 智能合集打开（S4 8 类；FAVORITES 走筛选 chip，DUPLICATES 走既有查重 Sheet 占位）
+    val openSmartCollection: (SmartCollection) -> Unit = { smart ->
+        exitSelection()
+        when (smart) {
+            SmartCollection.FAVORITES -> {
+                filter = LibraryFilter.FAVORITES
+            }
+            SmartCollection.DUPLICATES -> {
+                showDuplicates = true
+            }
+            SmartCollection.BY_AUTHOR -> {
+                scope.launch {
+                    authorPickerCandidates = mediaLibVm.loadAuthors()
+                    showAuthorPicker = true
+                }
+            }
+            SmartCollection.TIME_RANGE -> {
+                showTimeRangePicker = true
+            }
+            else -> {
+                filter = LibraryFilter.ALL
+                activeCollection = null
+                mediaLibVm.clearBrowsing()
+                mediaLibVm.updateQuery { q ->
+                    when (smart) {
+                        SmartCollection.RECENT -> q.copy(smart = smart)
+                        SmartCollection.UNORGANIZED ->
+                            q.copy(smart = smart, unorganizedOnly = true)
+                        SmartCollection.HIGH_RESOLUTION ->
+                            q.copy(smart = smart, minPixels = SMART_HIGH_RESOLUTION_PIXELS)
+                        SmartCollection.LARGE_FILES ->
+                            q.copy(smart = smart, minBytes = SMART_LARGE_FILE_BYTES)
+                        else -> q
+                    }
+                }
+                browsingLabel = "智能合集 · ${smart.label}"
+            }
+        }
+    }
+    val openCollection: (MediaCollectionEntity) -> Unit = { collection ->
+        exitSelection()
+        filter = LibraryFilter.ALL
+        mediaLibVm.clearBrowsing()
+        mediaLibVm.updateQuery { it.copy(collectionId = collection.id) }
+        activeCollection = collection
+        browsingLabel = "合集 · ${collection.name}"
+    }
+    val exitBrowsing: () -> Unit = {
+        mediaLibVm.clearBrowsing()
+        activeCollection = null
+        browsingLabel = null
+    }
     val scanCoordinator = remember { MediaLibraryAutoScanCoordinator() }
     val startLibraryScan: (LibraryScanTrigger) -> Unit = { trigger ->
         val token = syncToken + 1
@@ -308,24 +461,9 @@ fun MediaLibraryScreen(
     // 2026-11-07 审计修复：筛选/搜索链包 remember——旧实现每次重组都产出新 List 实例，
     // 下方 displayItems/authorSeq/authorTotal/groups 的 remember(items…) key 每帧失效
     // 全量重算（filter+映射+sort O(n log n)+分组）；补拉/升级进度流高频发射时形成重组风暴
-    val filteredByType = remember(allItems, filter) {
-        when (filter) {
-            LibraryFilter.ALL -> allItems
-            LibraryFilter.VIDEO -> allItems.filter { it.mediaType == MediaType.VIDEO }
-            LibraryFilter.IMAGE -> allItems.filter { it.mediaType == MediaType.IMAGE }
-            LibraryFilter.FAVORITES -> allItems.filter { it.isFavorite }
-        }
-    }
-    val items = remember(filteredByType, searchQuery) {
-        if (searchQuery.isBlank()) filteredByType else {
-            val q = searchQuery.trim()
-            filteredByType.filter { entity ->
-                entity.title.contains(q, ignoreCase = true) ||
-                    entity.uploader.contains(q, ignoreCase = true) ||
-                    entity.filePath.substringAfterLast('/').contains(q, ignoreCase = true)
-            }
-        }
-    }
+    // ── 阶段4 S4（2026-11-28）：筛选/搜索/排序全部下推 SQL（MediaLibViewModel.mediaList），
+    // 客户端内存过滤链退役；收藏 chip 同步下推（WHERE isFavorite=1）
+    val items = mediaItems
 
     // P1-4① 重复检测（2026-09-15 批次3）：pHash 汉明距离 ≤4 聚组
     // 2026-10 整改：O(n²) 计算移出主线程；2026-11-07 卡顿修复：迁入 HistoryViewModel
@@ -348,16 +486,14 @@ fun MediaLibraryScreen(
     val authorTotal: Map<String, Int> = remember(items) {
         items.groupingBy { mediaAuthorOf(it) }.eachCount()
     }
-    // 平铺展示序：DOWNLOAD 模式客户端按完成时间重排（查询序=发布时间）
-    val displayItems = remember(items, sortMode) {
-        if (sortMode == LibrarySortMode.DOWNLOAD) items.sortedByDescending { it.completedAt } else items
-    }
-    // 分组：发布模式=作者·发布日（旧语义）；下载模式=下载日（今天/昨天/日期）
+    // 平铺展示序：S4 排序已下推 SQL（六维度 ORDER BY），客户端不再重排
+    val displayItems = items
+    // 分组：发布模式=作者·发布日（旧语义）；其余维度=下载日（今天/昨天/日期）
     val groups = remember(displayItems, grouped, sortMode) {
         when {
-            sortMode == LibrarySortMode.PUBLISH && grouped -> groupLibraryByTweet(displayItems)
-            sortMode == LibrarySortMode.DOWNLOAD && grouped -> groupLibraryByDownloadDay(displayItems)
-            else -> emptyList()
+            !grouped -> emptyList()
+            sortMode == LibrarySortMode.PUBLISH -> groupLibraryByTweet(displayItems)
+            else -> groupLibraryByDownloadDay(displayItems)
         }
     }
 
@@ -516,6 +652,26 @@ fun MediaLibraryScreen(
                         delay(4000)
                         if (syncMessage == summary) syncMessage = null
                     }
+                },
+                // ── 阶段4 S3/S4/S5：合集/标签/回收站/多选入口 + 浏览横幅 ──
+                browsingLabel = browsingLabel,
+                onExitBrowsing = exitBrowsing,
+                onOpenCollections = {
+                    collectionsPickAction = null
+                    showCollectionsSheet = true
+                },
+                onOpenTags = {
+                    tagsPickAction = null
+                    tagsSheetMediaId = null
+                    showTagsSheet = true
+                },
+                onOpenTrash = { showTrash = true },
+                trashCount = trashEntries.size,
+                collectionCount = collections.size,
+                tagCount = tagList.size,
+                selectionMode = selectionMode,
+                onToggleSelection = {
+                    if (selectionMode) exitSelection() else selectionMode = true
                 }
             )
         }
@@ -526,7 +682,9 @@ fun MediaLibraryScreen(
             val cardFor: @Composable (DownloadHistoryEntity) -> Unit = { entity ->
                 GridMediaCard(
                     entity = entity,
-                    onPlay = { coverBounds -> onNavigateToPlayer(entity.filePath, coverBounds) },
+                    onPlay = { coverBounds ->
+                        if (!selectionMode) onNavigateToPlayer(entity.filePath, coverBounds)
+                    },
                     onCoverBounds = { coverBoundsMap[entity.filePath] = it },
                     // 容器变形退场：播放层缩小落定过程中隐藏该卡片信息区，落定后淡入
                     infoHidden = entity.filePath == infoHiddenFor && !infoRevealed,
@@ -534,6 +692,39 @@ fun MediaLibraryScreen(
                     highlighted = entity.filePath == highlightedPath,
                     // 阶段4 v18 收藏链路
                     onToggleFavorite = { historyViewModel.toggleFavorite(entity) },
+                    // ── 阶段4 S5 多选：长按进入多选并选中，点按切换选中 ──
+                    selectionMode = selectionMode,
+                    selected = entity.id in selectedIds,
+                    onToggleSelect = {
+                        if (entity.id in selectedIds) selectedIds.remove(entity.id)
+                        else selectedIds.add(entity.id)
+                    },
+                    onLongPress = {
+                        if (!selectionMode) {
+                            selectionMode = true
+                            selectedIds.add(entity.id)
+                        }
+                    },
+                    // ── 阶段4 S3 卡片菜单扩展 ──
+                    onAddToCollection = {
+                        collectionsPickAction = { target ->
+                            mediaLibVm.addMediaToCollection(target.id, entity.id)
+                            syncMessage = "已加入「${target.name}」"
+                        }
+                        showCollectionsSheet = true
+                    },
+                    onManageTags = {
+                        tagsPickAction = null
+                        tagsSheetMediaId = entity.id
+                        showTagsSheet = true
+                    },
+                    // 合集浏览视图内：移出合集 / 设为封面
+                    onRemoveFromCollection = activeCollection?.let { c ->
+                        { mediaLibVm.removeMediaFromCollection(c.id, entity.id) }
+                    },
+                    onSetCover = activeCollection?.let { c ->
+                        { mediaLibVm.setCollectionCover(c.id, entity.id) }
+                    },
                     onShare = {
                         runCatching {
                             val file = File(entity.filePath)
@@ -550,7 +741,14 @@ fun MediaLibraryScreen(
                             )
                         }
                     },
-                    onDelete = { deleteLocal -> historyViewModel.deleteHistory(entity, deleteLocal) }
+                    // 阶段4 S5：删除一律走回收站（文件移入 .trash/，30 天内可恢复）
+                    onDelete = { deleteLocal ->
+                        if (deleteLocal) {
+                            mediaLibVm.moveToTrash(listOf(entity))
+                        } else {
+                            historyViewModel.deleteHistory(entity, false)
+                        }
+                    }
                 )
             }
             if (grouped) {
@@ -598,7 +796,160 @@ fun MediaLibraryScreen(
         maxAlpha = 0.30f,
         modifier = Modifier.align(Alignment.BottomCenter)
     )
+
+    // ── 阶段4 S5 多选操作底栏（数量实时显示）──
+    if (selectionMode) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            SelectionBottomBar(
+                selectedCount = selectedIds.size,
+                totalCount = displayItems.size,
+                allSelected = selectedIds.size == displayItems.size && displayItems.isNotEmpty(),
+                onToggleSelectAll = {
+                    if (selectedIds.size == displayItems.size) {
+                        selectedIds.clear()
+                    } else {
+                        selectedIds.clear()
+                        displayItems.forEach { selectedIds.add(it.id) }
+                    }
+                },
+                onFavorite = {
+                    mediaLibVm.batchSetFavorite(selectedIds.toList(), favorite = true)
+                    exitSelection()
+                },
+                onOpenCollections = {
+                    collectionsPickAction = { target ->
+                        mediaLibVm.batchAddToCollection(target.id, selectedIds.toList())
+                        exitSelection()
+                    }
+                    showCollectionsSheet = true
+                },
+                onOpenTags = {
+                    tagsPickAction = { tag ->
+                        mediaLibVm.batchTagMedia(tag.id, selectedIds.toList())
+                        exitSelection()
+                    }
+                    tagsSheetMediaId = null
+                    showTagsSheet = true
+                },
+                onDelete = { showBatchDeleteConfirm = true },
+                onExit = { exitSelection() }
+            )
+        }
     }
+
+    // ── 阶段4 S5 回收站视图（查看/恢复/彻底删除）──
+    if (showTrash) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+        ) {
+            TrashOverlay(
+                entries = trashEntries,
+                onBack = { showTrash = false },
+                onRestore = { mediaLibVm.restoreFromTrash(it) },
+                onPurge = { mediaLibVm.purgeForever(it) }
+            )
+        }
+    }
+    }
+    }
+
+    // ── 阶段4 S3/S4 合集/智能合集面板 ──
+    if (showCollectionsSheet) {
+        CollectionsManageSheet(
+            vm = mediaLibVm,
+            collections = collections,
+            memberCounts = memberCounts,
+            covers = collectionCovers,
+            onDismiss = { showCollectionsSheet = false },
+            onOpenCollection = openCollection,
+            onOpenSmart = openSmartCollection,
+            pickMode = collectionsPickAction
+        )
+    }
+
+    // ── 阶段4 S3 标签面板（筛选 / 单媒体打标 / 批量打标）──
+    if (showTagsSheet) {
+        TagsManageSheet(
+            vm = mediaLibVm,
+            tags = tagList,
+            tagCounts = tagCounts,
+            manageMediaId = tagsSheetMediaId,
+            pickMode = tagsPickAction,
+            onDismiss = {
+                showTagsSheet = false
+                tagsSheetMediaId = null
+                tagsPickAction = null
+            },
+            onFilterTag = { tag ->
+                exitSelection()
+                filter = LibraryFilter.ALL
+                mediaLibVm.clearBrowsing()
+                mediaLibVm.updateQuery { it.copy(tagId = tag.id) }
+                browsingLabel = "标签 · ${tag.name}"
+            }
+        )
+    }
+
+    // ── 阶段4 S4 智能合集「指定作者」选择 ──
+    if (showAuthorPicker) {
+        AuthorPickerDialog(
+            authors = authorPickerCandidates,
+            onDismiss = { showAuthorPicker = false },
+            onPick = { author ->
+                filter = LibraryFilter.ALL
+                activeCollection = null
+                mediaLibVm.clearBrowsing()
+                mediaLibVm.updateQuery { it.copy(smart = SmartCollection.BY_AUTHOR, author = author) }
+                browsingLabel = "智能合集 · 作者 $author"
+            }
+        )
+    }
+
+    // ── 阶段4 S4 智能合集「时间范围」预设 ──
+    if (showTimeRangePicker) {
+        TimeRangePickerDialog(
+            onDismiss = { showTimeRangePicker = false },
+            onPick = { fromMs, label ->
+                filter = LibraryFilter.ALL
+                activeCollection = null
+                mediaLibVm.clearBrowsing()
+                mediaLibVm.updateQuery { it.copy(smart = SmartCollection.TIME_RANGE, fromTime = fromMs) }
+                browsingLabel = "智能合集 · $label"
+            }
+        )
+    }
+
+    // ── 阶段4 S5 批量删除二次确认（任务书 7.4：必须显示数量与大小）──
+    if (showBatchDeleteConfirm) {
+        val targets = displayItems.filter { it.id in selectedIds }
+        val totalBytes = targets.sumOf { it.fileSize.coerceAtLeast(0L) }
+        SmoothAlertDialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            title = { Text("删除 ${targets.size} 个文件") },
+            text = {
+                Text(
+                    "将删除 ${targets.size} 个文件 · 共 ${formatFileSize(totalBytes)}。\n" +
+                        "文件移入回收站，30 天内可恢复，之后自动彻底删除。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBatchDeleteConfirm = false
+                    mediaLibVm.moveToTrash(targets)
+                    exitSelection()
+                }) { Text("移入回收站", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteConfirm = false }) { Text("取消") }
+            }
+        )
     }
 
     // ── 疑似重复作品 Sheet（2026-09-15 批次3：P1-4① pHash 查重）──
@@ -615,7 +966,7 @@ fun MediaLibraryScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "按感知哈希识别画面相似的视频/图片。每组自动保留画质最高的一条，其余点「删除」移除（含本地文件）。",
+                    text = "按感知哈希识别画面相似的视频/图片。每组自动保留画质最高的一条，其余点「移入回收站」清理（30 天内可恢复）。真查重将在后续版本接入 SHA-256 精确比对。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -663,8 +1014,9 @@ fun MediaLibraryScreen(
                                         )
                                     }
                                     TextButton(onClick = {
-                                        historyViewModel.deleteHistory(dup, deleteLocalFile = true)
-                                    }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                        // 阶段4 S5 红线：删除一律走回收站（不直删文件）
+                                        mediaLibVm.moveToTrash(listOf(dup))
+                                    }) { Text("移入回收站", color = MaterialTheme.colorScheme.error) }
                                 }
                             }
                         }
@@ -818,7 +1170,19 @@ private fun LibraryHeader(
     onSearchQueryChange: (String) -> Unit,
     // 2026-09-15 v2 批次3：pHash 查重入口
     duplicateCount: Int,
-    onOpenDuplicates: () -> Unit
+    onOpenDuplicates: () -> Unit,
+    // ── 阶段4 S3/S4/S5：合集/标签/回收站/多选 ──
+    browsingLabel: String?,
+    onExitBrowsing: () -> Unit,
+    onOpenCollections: () -> Unit,
+    onOpenTags: () -> Unit,
+    onOpenTrash: () -> Unit,
+    trashCount: Int,
+    // 合集/标签数量角标
+    collectionCount: Int,
+    tagCount: Int,
+    selectionMode: Boolean,
+    onToggleSelection: () -> Unit
 ) {
     // 方案A v4（2026-10-22）→ 2026-10-24 排版精简：主行已上移固定条；本区从
     // 「L2 大卡整块包裹」改为直接浮在壁纸上的轻量元素（搜索条/筛选胶囊/视图行）——
@@ -888,7 +1252,7 @@ private fun LibraryHeader(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (sortMode == LibrarySortMode.DOWNLOAD) "按下载时间" else "按发布时间",
+                            text = sortMode.label,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary
@@ -958,6 +1322,79 @@ private fun LibraryHeader(
             }
             // 筛选胶囊行已上移固定区（title 正下方）
 
+            // ── 浏览横幅（阶段4：合集/标签/智能合集成员视图）──
+            browsingLabel?.let { label ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Outlined.Collections,
+                            null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = label,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "退出",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.pressableNoRipple(onClick = onExitBrowsing)
+                        )
+                    }
+                }
+            }
+
+            // ── 管理操作行（阶段4 S3/S4/S5）：合集 / 标签 / 回收站 / 多选 ──
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HeaderManagePill(
+                    icon = { Icon(Icons.Outlined.Collections, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp)) },
+                    label = "合集 $collectionCount",
+                    onClick = onOpenCollections
+                )
+                Spacer(Modifier.width(8.dp))
+                HeaderManagePill(
+                    icon = { Icon(Icons.Outlined.Label, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp)) },
+                    label = "标签 $tagCount",
+                    onClick = onOpenTags
+                )
+                Spacer(Modifier.width(8.dp))
+                HeaderManagePill(
+                    icon = { Icon(Icons.Outlined.DeleteSweep, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp)) },
+                    label = if (trashCount > 0) "回收站 $trashCount" else "回收站",
+                    onClick = onOpenTrash
+                )
+                Spacer(Modifier.width(8.dp))
+                HeaderManagePill(
+                    icon = {
+                        Icon(
+                            if (selectionMode) Icons.Filled.CheckCircle else Icons.Outlined.AddToPhotos,
+                            null,
+                            tint = if (selectionMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    },
+                    label = if (selectionMode) "退出多选" else "多选",
+                    onClick = onToggleSelection
+                )
+            }
+
             // 同步状态
             syncMessage?.let { message ->
                 Surface(
@@ -990,6 +1427,35 @@ private fun LibraryHeader(
 
 /** 筛选卡四元组（2026-10-21 统计卡重设计）：筛选值 + 标签 + 数量 + 类型图标。 */
 private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+/** 管理操作 pill（阶段4 S3/S4/S5 管理行，样式对齐视图行 pill）。 */
+@Composable
+private fun HeaderManagePill(
+    icon: @Composable () -> Unit,
+    label: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier.pressableNoRipple(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            icon()
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
 
 @Composable
 private fun LibraryHeaderIconButton(
@@ -1060,6 +1526,7 @@ private fun EmptyLibraryState(onScan: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GridMediaCard(
     entity: DownloadHistoryEntity,
@@ -1068,6 +1535,16 @@ private fun GridMediaCard(
     onDelete: (deleteLocalFile: Boolean) -> Unit,
     // 阶段4 v18 收藏链路：卡片菜单「收藏/取消收藏」
     onToggleFavorite: () -> Unit = {},
+    // ── 阶段4 S5 多选 ──
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onLongPress: () -> Unit = {},
+    // ── 阶段4 S3 卡片菜单扩展：加入合集 / 打标 / 合集视图专属动作 ──
+    onAddToCollection: () -> Unit = {},
+    onManageTags: () -> Unit = {},
+    onRemoveFromCollection: (() -> Unit)? = null,
+    onSetCover: (() -> Unit)? = null,
     // 播放返回定位的落点来源
     onCoverBounds: ((Rect) -> Unit)? = null,
     // 容器变形退场：true 时信息行隐藏（播放层正缩小飞向本卡片）
@@ -1119,7 +1596,11 @@ private fun GridMediaCard(
                     style = Stroke(width = strokeWidth)
                 )
             }
-            .clickable(onClick = { onPlay(coverBounds) })
+            // 多选模式：点按=切换选中；常态：点按=播放，长按=进入多选并选中（S5）
+            .combinedClickable(
+                onClick = { if (selectionMode) onToggleSelect() else onPlay(coverBounds) },
+                onLongClick = onLongPress
+            )
     ) {
         Column {
             // ── 封面区：1:1 方形（双列网格），点击即播放 ──
@@ -1161,8 +1642,8 @@ private fun GridMediaCard(
                         )
                     }
                 }
-                // 阶段4 v18 收藏角标（左上角红心）
-                if (entity.isFavorite) {
+                // 阶段4 v18 收藏角标（左上角红心；多选模式下让位给勾选框）
+                if (entity.isFavorite && !selectionMode) {
                     Icon(
                         Icons.Filled.Favorite,
                         contentDescription = "已收藏",
@@ -1171,6 +1652,18 @@ private fun GridMediaCard(
                             .align(Alignment.TopStart)
                             .padding(8.dp)
                             .size(16.dp)
+                    )
+                }
+                // 阶段4 S5 多选勾选框（左上角）
+                if (selectionMode) {
+                    Icon(
+                        if (selected) Icons.Filled.CheckCircle else Icons.Outlined.AddToPhotos,
+                        contentDescription = if (selected) "已选中" else "未选中",
+                        tint = if (selected) MaterialTheme.colorScheme.primary else Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .size(18.dp)
                     )
                 }
                 // 时长胶囊（视频，右下角）
@@ -1212,6 +1705,32 @@ private fun GridMediaCard(
                             },
                             onClick = { showMenu = false; onToggleFavorite() }
                         )
+                        // ── 阶段4 S3：加入合集 / 打标 ──
+                        DropdownMenuItem(
+                            text = { Text("加入合集") },
+                            leadingIcon = { Icon(Icons.Outlined.Collections, null) },
+                            onClick = { showMenu = false; onAddToCollection() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("标签") },
+                            leadingIcon = { Icon(Icons.Outlined.Label, null) },
+                            onClick = { showMenu = false; onManageTags() }
+                        )
+                        // ── 阶段4 S3：合集浏览视图专属（移出合集 / 设为封面）──
+                        if (onRemoveFromCollection != null) {
+                            DropdownMenuItem(
+                                text = { Text("移出合集") },
+                                leadingIcon = { Icon(Icons.Outlined.Delete, null) },
+                                onClick = { showMenu = false; onRemoveFromCollection() }
+                            )
+                        }
+                        if (onSetCover != null) {
+                            DropdownMenuItem(
+                                text = { Text("设为合集封面") },
+                                leadingIcon = { Icon(Icons.Outlined.Image, null) },
+                                onClick = { showMenu = false; onSetCover() }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("删除") },
                             leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = Color(0xFFE11D48)) },
@@ -1256,11 +1775,12 @@ private fun GridMediaCard(
     }
 
     if (showDelete) {
+        // 阶段4 S5：删除一律走回收站——文件移入 .trash/（30 天内可恢复），绝不直接真删
         SmoothAlertDialog(
             onDismissRequest = { showDelete = false },
             title = { Text("删除媒体") },
-            text = { Text("可以只移除媒体库记录，也可以同时删除本地文件。") },
-            confirmButton = { TextButton(onClick = { showDelete = false; onDelete(true) }) { Text("删除文件") } },
+            text = { Text("文件将移入回收站（30 天内可恢复，之后自动清除）。也可以只移除媒体库记录、保留文件。") },
+            confirmButton = { TextButton(onClick = { showDelete = false; onDelete(true) }) { Text("移入回收站") } },
             dismissButton = { TextButton(onClick = { showDelete = false; onDelete(false) }) { Text("仅移除记录") } }
         )
     }
