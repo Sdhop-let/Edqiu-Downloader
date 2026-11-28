@@ -122,6 +122,13 @@ class SettingsRepository(context: Context) {
     val dualPlayerFlow: Flow<Boolean> =
         safeData.map { it[DUAL_PLAYER] ?: true }
 
+    /**
+     * 自动连播开关（波1 2026-11-28，默认 ON）：自然播完当前条目后自动继续队列下一条
+     * （整队列已进 ExoPlayer 播放列表，关闭时播完自动跳条瞬间暂停，停在下一条第 0s）。
+     */
+    val autoContinueFlow: Flow<Boolean> =
+        safeData.map { it[AUTO_CONTINUE] ?: true }
+
     /** Apple 风格悬浮底栏（默认 ON） */
     val floatingTabBarFlow: Flow<Boolean> =
         safeData.map { it[FLOATING_TAB_BAR] ?: true }
@@ -298,6 +305,11 @@ class SettingsRepository(context: Context) {
         editSafe { it[DUAL_PLAYER] = enabled }
     }
 
+    /** 自动连播开关（见 autoContinueFlow 注释） */
+    suspend fun setAutoContinue(enabled: Boolean) {
+        editSafe { it[AUTO_CONTINUE] = enabled }
+    }
+
     suspend fun setFloatingTabBar(enabled: Boolean) {
         editSafe { it[FLOATING_TAB_BAR] = enabled }
     }
@@ -359,6 +371,7 @@ class SettingsRepository(context: Context) {
         private val HIGH_REFRESH_RATE = booleanPreferencesKey("high_refresh_rate")
         private val FLOATING_TAB_BAR = booleanPreferencesKey("floating_tab_bar")
         private val DUAL_PLAYER = booleanPreferencesKey("dual_player")
+        private val AUTO_CONTINUE = booleanPreferencesKey("auto_continue")
         private val LIQUID_GLASS_ENABLED = booleanPreferencesKey("liquid_glass_enabled")
         private val DISPLAY_SCALE = floatPreferencesKey("display_scale")
         private val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")

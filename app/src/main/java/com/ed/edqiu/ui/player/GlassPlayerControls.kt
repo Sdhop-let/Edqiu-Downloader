@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -321,12 +323,24 @@ fun GlassChipButton(
 }
 
 // ---------- 播放列表 / 操作面板 ----------
+
+/**
+ * 播放列表 / 操作面板（波1 2026-11-28 扩展）：新增连播开关、连播来源切换与
+ * 队列管理列表（上移/下移/移出/清空）。既有动作行与横向选片列表行为零变化。
+ */
 @Composable
 fun GlassActionsPanel(
     playlist: List<DownloadHistoryEntity>,
     current: DownloadHistoryEntity?,
     rowState: androidx.compose.foundation.lazy.LazyListState,
     visible: Boolean,
+    autoContinue: Boolean,
+    queueSource: com.ed.edqiu.domain.PlayerQueueSource,
+    onToggleAutoContinue: () -> Unit,
+    onCycleQueueSource: () -> Unit,
+    onRemoveFromQueue: (DownloadHistoryEntity) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit,
+    onClearQueue: () -> Unit,
     onPlayVideo: (DownloadHistoryEntity) -> Unit,
     onOpenFile: () -> Unit,
     onOpenSource: () -> Unit,
@@ -406,6 +420,73 @@ fun GlassActionsPanel(
                         }
                     }
                 }
+                // 波1 队列控制行：连播开关 / 连播来源 / 队列管理展开
+                var queueManagerOpen by remember { mutableStateOf(false) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassChipButton(
+                        text = if (autoContinue) "连播 开" else "连播 关",
+                        onClick = onToggleAutoContinue,
+                        highlighted = autoContinue
+                    )
+                    GlassChipButton(
+                        text = "来源·${queueSource.label}",
+                        onClick = onCycleQueueSource
+                    )
+                    GlassChipButton(
+                        text = if (queueManagerOpen) "收起队列" else "队列管理",
+                        onClick = { queueManagerOpen = !queueManagerOpen },
+                        icon = if (queueManagerOpen) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp
+                    )
+                }
+                // 队列管理列表（最小可用：上移/下移/移出 + 清空，容量上限内整列展示）
+                androidx.compose.animation.AnimatedVisibility(visible = queueManagerOpen) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "队列 ${playlist.size} 项",
+                                color = Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (playlist.size > 1) {
+                                Text(
+                                    text = "清空",
+                                    color = Color(0xFFFFB4AB),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onClearQueue() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            itemsIndexed(playlist, key = { _, item -> item.id }) { index, item ->
+                                GlassQueueItemRow(
+                                    item = item,
+                                    index = index,
+                                    isLast = index == playlist.lastIndex,
+                                    isCurrent = item.filePath == current?.filePath,
+                                    onMoveUp = { onMoveQueueItem(index, index - 1) },
+                                    onMoveDown = { onMoveQueueItem(index, index + 1) },
+                                    onRemove = { onRemoveFromQueue(item) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -474,6 +555,67 @@ private fun GlassPlaylistThumb(
                     .fillMaxSize()
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            )
+        }
+    }
+}
+
+/** 波1：队列管理单行（序号+标题 1 行省略 + 上移/下移/移出；当前条目高亮、不可越界移动）。 */
+@Composable
+private fun GlassQueueItemRow(
+    item: DownloadHistoryEntity,
+    index: Int,
+    isLast: Boolean,
+    isCurrent: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "${index + 1}. ${item.title.ifBlank { item.filePath.substringAfterLast('/') }}",
+            color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        IconButton(
+            onClick = onMoveUp,
+            enabled = index > 0,
+            modifier = Modifier.size(28.dp)
+        ) {
+            Icon(
+                Icons.Default.KeyboardArrowUp,
+                contentDescription = "上移",
+                tint = Color.White.copy(alpha = if (index > 0) 0.85f else 0.3f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        IconButton(
+            onClick = onMoveDown,
+            enabled = !isLast,
+            modifier = Modifier.size(28.dp)
+        ) {
+            Icon(
+                Icons.Default.KeyboardArrowDown,
+                contentDescription = "下移",
+                tint = Color.White.copy(alpha = if (!isLast) 0.85f else 0.3f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        IconButton(
+            onClick = onRemove,
+            modifier = Modifier.size(28.dp)
+        ) {
+            Icon(
+                Icons.Default.Delete,
+                contentDescription = "移出队列",
+                tint = Color(0xFFFFB4AB),
+                modifier = Modifier.size(15.dp)
             )
         }
     }

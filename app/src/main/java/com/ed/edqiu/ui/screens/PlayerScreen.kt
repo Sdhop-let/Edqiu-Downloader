@@ -223,6 +223,9 @@ fun PlayerScreen(
     // 重组页内容并触发 PlayerView 的 update 重绑（批次F「邻页落定改绑主播放器」关键坑的落实点）
     val previewFilePath by playerViewModel.previewFilePath.collectAsState()
     val previewHasFirstFrame by playerViewModel.previewHasFirstFrame.collectAsState()
+    // 波1（2026-11-28）：连播开关与队列来源（操作面板队列控制行展示）
+    val autoContinue by playerViewModel.autoContinue.collectAsState()
+    val queueSource by playerViewModel.queueSource.collectAsState()
     val rowState = rememberLazyListState()
     val current = state.currentVideo
     // 2026-09-16 修复「快速滑动回跳第一个视频」：current 不在列表时返回 null（保持 pager
@@ -1310,6 +1313,20 @@ fun PlayerScreen(
                             current = current,
                             rowState = rowState,
                             visible = showActions,
+                            // 波1（2026-11-28）：连播开关/来源切换/队列管理
+                            autoContinue = autoContinue,
+                            queueSource = queueSource,
+                            onToggleAutoContinue = {
+                                playerViewModel.setAutoContinue(!autoContinue)
+                            },
+                            onCycleQueueSource = { playerViewModel.cycleQueueSource() },
+                            onRemoveFromQueue = { entity ->
+                                playerViewModel.removeFromQueue(entity.filePath)
+                            },
+                            onMoveQueueItem = { from, to ->
+                                playerViewModel.moveQueueItem(from, to)
+                            },
+                            onClearQueue = { playerViewModel.clearQueue() },
                             // 2026-09-16 选片翻页修复：程序化选片必须显式把 pager 滚到目标页
                             //（反向 animate 驱动已删，这里成为唯一翻页入口），落定后由
                             // snapshotFlow 去抖链路自动 playVideo（同路径早退，不重复切换）。

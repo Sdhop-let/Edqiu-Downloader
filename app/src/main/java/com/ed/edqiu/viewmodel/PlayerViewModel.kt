@@ -15,7 +15,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.ed.edqiu.data.database.DownloadHistoryEntity
 import com.ed.edqiu.data.model.MediaFileTypes
+import com.ed.edqiu.data.repository.MediaLibQuery
+import com.ed.edqiu.data.repository.MediaSort
 import com.ed.edqiu.domain.FlagshipDetector
+import com.ed.edqiu.domain.PlaybackResumePolicy
+import com.ed.edqiu.domain.PlayerQueueOps
+import com.ed.edqiu.domain.PlayerQueueSource
+import com.ed.edqiu.domain.ProgressThrottle
 import com.ed.edqiu.log.EdqiuLog
 import com.ed.edqiu.data.repository.HistoryRepository
 import com.ed.edqiu.ui.player.VideoFirstFrameCache
@@ -30,6 +36,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import java.io.File
@@ -53,6 +60,17 @@ data class PlayerUiState(
 )
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
+
+    /**
+     * 波1（2026-11-28）依赖装配（置于类头部：viewModelScope 用 Main.immediate，
+     * init 块同步执行，依赖字段必须先于 init 初始化）。全局容器单例复用，
+     * 不在 ViewModel 内新建仓库。
+     */
+    private val appContainer =
+        (getApplication<Application>() as com.ed.edqiu.EdqiuApplication).container
+    private val settingsRepository = appContainer.settingsRepository
+    private val progressRepository = appContainer.playbackProgressRepository
+    private val mediaLibRepository = appContainer.mediaLibRepository
 
     private val historyRepository = HistoryRepository(application)
 
@@ -82,11 +100,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
                 syncPlaybackPosition()
             }
+            if (state == Player.STATE_ENDED) {
+                // 波1：播放完成标记（位置写到时长；恢复时按完成判定归零从头）
+                markPlaybackEnded()
+            }
         }
-        // 2026-09-30 v1.6.9：首帧渲染回调——封面揭示等真画面上屏，消灭 READY 与
-        // 首帧之间的黑屏窗口（修复2：滑动下一条先闪屏再变比例再复原）
         override fun onRenderedFirstFrame() {
             _playerState.update { it.copy(hasFirstFrame = true) }
+        }
+
+        /**
+         * 波1（2026-11-28）：媒体切换监听——
+         * ① 切条/自然播完跳条瞬间，先把上一条的挂起进度落库（值同步捕获后异步写，
+         *    避免协程执行时 pending 已被新条目覆写）；
+         * ② 自动连播开关关闭时，自然播完（REASON_AUTO）跳到下一条立即暂停，
+         *    停在下一条第 0s 等用户手动继续（整队列在 ExoPlayer 播放列表内，
+         *    天然自动跳条，用暂停实现「不连播」语义）。
+         */
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            flushPendingProgress()
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && !autoContinueEnabled) {
+                obtainPlayer().pause()
+            }
         }
 
         // 2026-10-03 批次C：视频实测尺寸回调 —— 播放侧宽高写回（数据自愈）。
@@ -135,14 +170,45 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         return exoPlayer
     }
 
+    /**
+     * 波1 状态收敛（2026-11-28）：PlayerUiState 是播放器实例（ExoPlayer）对 UI 的
+     * 唯一投影源——播放态/进度/倍速/静音/全屏/当前条目全部经 _playerState 单一
+     * StateFlow 外露，不再为同一事实维护第二份状态（原 _isFullscreen 分叉已删，
+     * 全屏状态以 PlayerUiState.isFullscreen 为单一事实来源）。
+     * ExoPlayer 本体是播放引擎真相，_playerState 是其只读投影（监听器 + 采样循环写入）。
+     */
     private val _playerState = MutableStateFlow(PlayerUiState())
     val playerState: StateFlow<PlayerUiState> = _playerState.asStateFlow()
 
-    /** Fullscreen toggle — used by PlayerScreen and AppNavigation. */
-    private val _isFullscreen = MutableStateFlow(false)
-    val isFullscreen: StateFlow<Boolean> = _isFullscreen.asStateFlow()
+    /** 全屏状态（单一来源 = PlayerUiState.isFullscreen 的派生流，供非组合层订阅）。 */
+    val isFullscreen: StateFlow<Boolean> = _playerState
+        .map { it.isFullscreen }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    // ===================== 波1：进度持久化（2026-11-28） =====================
+    // 状态字段置于 init 之前：viewModelScope 为 Main.immediate，init 内采样循环
+    // 首轮同步执行，被调用的状态必须已初始化。
+
+    /** 落库间隔内挂起进度（切换媒体/退出/销毁前 flush；值同步捕获后异步写 app 级作用域）。 */
+    private val progressThrottle = ProgressThrottle()
+    private var pendingProgressMediaId: String? = null
+    private var pendingProgressPositionMs = 0L
+    private var pendingProgressDurationMs = 0L
+
+    /** 自动连播开关内存镜像（监听器同步裁决用；init 中常驻收集设置流）。 */
+    @Volatile
+    private var autoContinueEnabled = true
+
+    /** UI 可订阅的自动连播开关（设置持久化，默认开）。 */
+    val autoContinue: StateFlow<Boolean> = settingsRepository.autoContinueFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     init {
+        // 波1：自动连播设置常驻收集——监听器回调（非挂起上下文）读内存变量裁决，
+        // 不读 stateIn（WhileSubscribed 可能已停collect、value 过期）
+        viewModelScope.launch {
+            settingsRepository.autoContinueFlow.collect { autoContinueEnabled = it }
+        }
         viewModelScope.launch {
             while (true) {
                 // 仅在播放中轮询（2026-09-30 v1.6.9）：暂停/图片查看时 position 不变，
@@ -162,11 +228,89 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         // release 期间静默跳过；读已释放实例会抛 IllegalStateException
         if (playerReleased) return
         val duration = exoPlayer.duration.takeIf { it > 0 } ?: 0L
+        val position = exoPlayer.currentPosition.coerceAtLeast(0L)
         _playerState.update {
-            it.copy(
-                position = exoPlayer.currentPosition.coerceAtLeast(0L),
-                duration = duration
+            it.copy(position = position, duration = duration)
+        }
+        noteProgressForPersist(position, duration)
+    }
+
+    /** 采样进度入挂起区并按节流间隔合并落库（图片条目不落进度）。 */
+    private fun noteProgressForPersist(positionMs: Long, durationMs: Long) {
+        val entity = _playerState.value.currentVideo ?: return
+        if (MediaFileTypes.isImageFile(entity.filePath)) return
+        pendingProgressMediaId = entity.id
+        pendingProgressPositionMs = positionMs
+        pendingProgressDurationMs = durationMs
+        if (progressThrottle.shouldWrite(System.currentTimeMillis())) {
+            persistProgress(entity.id, positionMs, durationMs)
+        }
+    }
+
+    /** 立即落库当前挂起进度（切换媒体/退出播放/销毁前调用；值同步捕获，防止异步覆写竞态）。 */
+    private fun flushPendingProgress() {
+        val mediaId = pendingProgressMediaId ?: return
+        val positionMs = pendingProgressPositionMs
+        val durationMs = pendingProgressDurationMs
+        pendingProgressMediaId = null
+        progressThrottle.reset()
+        persistProgress(mediaId, positionMs, durationMs)
+    }
+
+    /** 播放完成标记：位置写到时长（与 PlaybackResumePolicy.isCompleted 同口径，恢复时归零）。 */
+    private fun markPlaybackEnded() {
+        val entity = _playerState.value.currentVideo ?: return
+        if (MediaFileTypes.isImageFile(entity.filePath)) return
+        val durationMs = _playerState.value.duration
+        if (durationMs <= 0L) return
+        pendingProgressMediaId = entity.id
+        pendingProgressPositionMs = durationMs
+        pendingProgressDurationMs = durationMs
+        flushPendingProgress()
+    }
+
+    /**
+     * 落库走 app 级 IO 作用域（globalIoScope）：ViewModel onCleared 会取消 viewModelScope，
+     * 销毁前最后一次 flush 不能被取消。写库失败由 Repository 内部兜底记日志，不影响播放。
+     */
+    private fun persistProgress(mediaId: String, positionMs: Long, durationMs: Long) {
+        appContainer.globalIoScope.launch {
+            progressRepository.save(mediaId, positionMs, durationMs)
+        }
+    }
+
+    /**
+     * 异步恢复上次播放位置（波1）：重进视频时按 playback_progress 记录 seekTo；
+     * 短视频/刚开头/已看完一律从头（PlaybackResumePolicy 纯策略）。
+     * IO 读库后回主线程 seek，仍在同一条目上才生效（期间用户已切条则放弃）。
+     */
+    private fun scheduleProgressRestore(filePath: String, entity: DownloadHistoryEntity) {
+        if (MediaFileTypes.isImageFile(filePath)) return
+        appContainer.globalIoScope.launch {
+            val saved = progressRepository.get(entity.id) ?: return@launch
+            val mediaDurationMs = entity.duration * 1000L
+            val resumeMs = PlaybackResumePolicy.resumePositionMs(
+                savedPositionMs = saved.positionMs,
+                savedDurationMs = saved.durationMs,
+                mediaDurationMs = mediaDurationMs
             )
+            if (resumeMs <= 0L) return@launch
+            withContext(Dispatchers.Main) {
+                if (playerReleased) return@withContext
+                val player = exoPlayer
+                val index = (0 until player.mediaItemCount).firstOrNull {
+                    player.getMediaItemAt(it).localConfiguration?.tag == filePath
+                } ?: return@withContext
+                if (_playerState.value.currentVideo?.filePath == filePath &&
+                    player.currentMediaItemIndex == index
+                ) {
+                    player.seekTo(index, resumeMs)
+                    EdqiuLog.i(
+                        "PlayerSession",
+                        "恢复播放进度: ${filePath.substringAfterLast('/')} -> ${resumeMs}ms"
+                    )
+                }
+            }
         }
     }
 
@@ -324,6 +468,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         // Find matching entity or create minimal one（优先会话列表，库列表兜底补全字段）
         val entity = findEntity(filePath)
         _playerState.update { it.copy(currentVideo = entity) }
+        // 波1：异步恢复上次播放位置（playback_progress；短视频/刚开头/已看完从头）
+        scheduleProgressRestore(filePath, entity)
     }
 
     fun playVideo(entity: DownloadHistoryEntity, autoStart: Boolean = true) {
@@ -410,6 +556,168 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
     }
 
+    // ===================== 波1：播放队列（2026-11-28） =====================
+
+    /** 当前连播来源（播放页队列面板展示/循环切换）。 */
+    private val _queueSource = MutableStateFlow(PlayerQueueSource.SAME_TYPE_ALL)
+    val queueSource: StateFlow<PlayerQueueSource> = _queueSource.asStateFlow()
+
+    /** 库列表快照（冷启动兜底：≤1.5s 等首帧，与 openPlayer 同策略）。 */
+    private suspend fun librarySnapshot(): List<DownloadHistoryEntity> =
+        withTimeoutOrNull(1500L) { videoList.first { it.isNotEmpty() } } ?: videoList.value
+
+    /**
+     * 追加到队列尾部（按 id 去重，已存在不重复进队）。
+     * ExoPlayer 播放列表同步重建（保当前条目位置/进度），不中断当前播放。
+     */
+    fun addToQueue(entity: DownloadHistoryEntity) {
+        val updated = PlayerQueueOps.add(_playerPlaylist.value, entity)
+        if (updated === _playerPlaylist.value) return
+        _playerPlaylist.value = updated
+        syncExoPlaylist()
+    }
+
+    /**
+     * 从队列移除。移除的是当前条目时：先落库其进度，再自动落到同位置下一条
+     * （队尾则落到新的末条）；队列清空则停止播放。移除其他条目不中断播放。
+     */
+    fun removeFromQueue(filePath: String) {
+        val list = _playerPlaylist.value
+        if (list.none { it.filePath == filePath }) return
+        val removedIndex = list.indexOfFirst { it.filePath == filePath }
+        val updated = PlayerQueueOps.remove(list, filePath)
+        _playerPlaylist.value = updated
+        if (_playerState.value.currentVideo?.filePath == filePath) {
+            flushPendingProgress()
+            VideoFirstFrameCache.evictExcept(updated.mapTo(mutableSetOf()) { it.filePath })
+            val next = updated.getOrNull(removedIndex.coerceAtMost(updated.lastIndex))
+            if (next != null) {
+                playVideo(next.filePath, autoStart = true)
+            } else {
+                obtainPlayer().stop()
+                _playerState.update {
+                    it.copy(currentVideo = null, isReady = false, hasFirstFrame = false)
+                }
+            }
+        } else {
+            syncExoPlaylist()
+        }
+    }
+
+    /**
+     * 队列内移动（对齐 Media3 moveMediaItem 语义）：列表即时重排 + ExoPlayer
+     * 播放列表同步重建，当前条目进度保持（syncExoPlaylist 保留 position）。
+     */
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val updated = PlayerQueueOps.move(_playerPlaylist.value, fromIndex, toIndex)
+        if (updated === _playerPlaylist.value) return
+        _playerPlaylist.value = updated
+        syncExoPlaylist()
+    }
+
+    /** 清空队列（保留当前条目继续播放）。 */
+    fun clearQueue() {
+        val current = _playerState.value.currentVideo ?: return
+        if (_playerPlaylist.value.size <= 1) return
+        _playerPlaylist.value = listOf(current)
+        VideoFirstFrameCache.evictExcept(setOf(current.filePath))
+        syncExoPlaylist()
+    }
+
+    /** 自动连播开关（设置持久化；监听器读 autoContinueEnabled 内存镜像即时裁决）。 */
+    fun setAutoContinue(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setAutoContinue(enabled) }
+    }
+
+    /** 循环切换连播来源：全部 → 同作者 → 同合集 → 全部。 */
+    fun cycleQueueSource() {
+        val values = PlayerQueueSource.values()
+        val next = values[(_queueSource.value.ordinal + 1) % values.size]
+        switchQueueSource(next)
+    }
+
+    /**
+     * 切换连播队列来源（波1）：同类型全部 / 同作者 / 同合集（接阶段4 MediaLibRepository 查询）。
+     * 重建会话列表（类型分流 + 去重 + 当前条目必在）并同步 ExoPlayer 播放列表，
+     * 当前条目保持在播、进度不重置（syncExoPlaylist 保留 position）。
+     * 来源不可用（作者为空 / 当前条目不属于任何合集）时保持原队列与原来源不动。
+     */
+    fun switchQueueSource(source: PlayerQueueSource) {
+        val currentEntity = _playerState.value.currentVideo ?: return
+        viewModelScope.launch {
+            val base = when (source) {
+                PlayerQueueSource.SAME_TYPE_ALL -> librarySnapshot()
+                PlayerQueueSource.SAME_AUTHOR -> {
+                    val author = currentEntity.uploader.takeIf { it.isNotBlank() }
+                    if (author == null) {
+                        EdqiuLog.i("PlayerSession", "队列来源切到同作者失败: 作者为空")
+                        return@launch
+                    }
+                    mediaLibRepository.observeMedia(
+                        MediaLibQuery(author = author, sort = MediaSort.DOWNLOAD_DATE)
+                    ).first()
+                }
+                PlayerQueueSource.SAME_COLLECTION -> {
+                    val collection = mediaLibRepository
+                        .observeCollectionsForMedia(currentEntity.id).first().firstOrNull()
+                    if (collection == null) {
+                        EdqiuLog.i("PlayerSession", "队列来源切到同合集失败: 当前条目不在任何合集")
+                        return@launch
+                    }
+                    mediaLibRepository.observeMedia(
+                        MediaLibQuery(collectionId = collection.id)
+                    ).first()
+                }
+            }
+            val entryIsImage = MediaFileTypes.isImageFile(currentEntity.filePath)
+            val queue = PlayerQueueOps.dedupe(
+                PlayerQueueOps.ensureEntryPresent(
+                    PlayerQueueOps.filterSameType(base, entryIsImage),
+                    currentEntity
+                )
+            )
+            _playerPlaylist.value = queue
+            _queueSource.value = source
+            VideoFirstFrameCache.evictExcept(queue.mapTo(mutableSetOf()) { it.filePath })
+            syncExoPlaylist()
+            EdqiuLog.i("PlayerSession", "连播来源切换: ${source.label}, size=${queue.size}")
+        }
+    }
+
+    /**
+     * 会话列表变更后同步 ExoPlayer 播放列表（队列操作专用；常规翻页走
+     * ensurePlaylist 的 size/tag 校验路径）：全量重建并保留当前条目位置与进度。
+     * 图片会话不使用 ExoPlayer 播放列表（图片走图片查看器分支），直接跳过。
+     */
+    private fun syncExoPlaylist() {
+        if (playerReleased) return
+        val queue = _playerPlaylist.value
+        val sessionIsImage = queue.firstOrNull()
+            ?.let { MediaFileTypes.isImageFile(it.filePath) } ?: false
+        if (sessionIsImage) return
+        val player = obtainPlayer()
+        val resumePath = _playerState.value.currentVideo?.filePath
+        val resumePos = if (player.playbackState != Player.STATE_IDLE) {
+            player.currentPosition.coerceAtLeast(0L)
+        } else 0L
+        val resumeWhenReady = player.playWhenReady
+        player.clearMediaItems()
+        queue.forEach { entity ->
+            player.addMediaItem(
+                MediaItem.fromUri(Uri.fromFile(File(entity.filePath)))
+                    .buildUpon()
+                    .setTag(entity.filePath)
+                    .build()
+            )
+        }
+        val index = queue.indexOfFirst { it.filePath == resumePath }
+        if (index >= 0) {
+            player.seekTo(index, resumePos)
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.playWhenReady = resumeWhenReady
+        }
+    }
+
     // ===================== 真双播放器（2026-10-03 批次F） =====================
 
     /**
@@ -418,9 +726,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      * ∧ FlagshipDetector 硬件达标（RAM ≥ 16GB）——任一不满足即 false，整条预览链路
      * 不触发，完全走批次E 真帧封面路径。StateFlow 随设置实时变化，拖拽预览的触发
      * effect 与 requestPreviewPlayer 均以此为准。
+     * （波1 2026-11-28：appContainer/settingsRepository 装配已上移类头部，见文件顶部）
      */
-    private val settingsRepository =
-        (getApplication<Application>() as com.ed.edqiu.EdqiuApplication).container.settingsRepository
     val isDualPlayerEnabled: StateFlow<Boolean> =
         settingsRepository.dualPlayerFlow
             .map { enabled -> enabled && FlagshipDetector.isFlagship(getApplication()) }
@@ -571,20 +878,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _playerState.update { it.copy(isMuted = muted) }
     }
 
-    /** Toggle fullscreen mode on/off. */
+    /** Toggle fullscreen mode on/off（单一来源：只写 PlayerUiState.isFullscreen）。 */
     fun toggleFullscreen() {
-        _isFullscreen.update { !it }
         _playerState.update { it.copy(isFullscreen = !it.isFullscreen) }
     }
 
     /** Exit fullscreen mode (used by BackHandler). */
     fun exitFullscreen() {
-        _isFullscreen.update { false }
         _playerState.update { it.copy(isFullscreen = false) }
     }
 
         /** 停止播放但不释放 ExoPlayer（返回后再进还能播） */
     fun stopPlayer() {
+        // 波1：退出播放页前把当前挂起进度落库（值同步捕获，异步写 app 级作用域）
+        flushPendingProgress()
         if (!playerReleased) exoPlayer.stop()
         // 2026-10-03 批次F：离开播放器（PlayerScreen onDispose）即回收预览实例
         releasePreviewPlayer()
@@ -597,6 +904,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        // 波1：销毁前最后一次进度落库（写走 globalIoScope，不被 viewModelScope 取连）
+        flushPendingProgress()
         if (!playerReleased) {
             playerReleased = true
             exoPlayer.release()

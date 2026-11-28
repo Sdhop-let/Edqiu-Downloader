@@ -49,6 +49,11 @@ class AppContainer(context: Context) {
         com.ed.edqiu.data.repository.MediaLibRepository(context.applicationContext)
     }
 
+    /** 波1（2026-11-28）：播放进度持久化仓库（playback_progress 表节流写/恢复读）。 */
+    val playbackProgressRepository: com.ed.edqiu.data.repository.PlaybackProgressRepository by lazy {
+        com.ed.edqiu.data.repository.PlaybackProgressRepository(context.applicationContext)
+    }
+
     private val metadataFetcher: MetadataFetcher = MetadataFetcher(context.applicationContext)
 
     private val downloadMonitor: DownloadMonitor = DownloadMonitor(context)
