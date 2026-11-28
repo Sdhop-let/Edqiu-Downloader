@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.ed.edqiu.ui.theme.GlassTokens
 import com.ed.edqiu.ui.theme.ThemeEffects
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -362,7 +363,7 @@ private fun BoxScope.GlassSurfaceLights(
 fun GlassSurface(
     modifier: Modifier = Modifier,
     tier: GlassTier = GlassTier.L1,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(GlassTokens.CardCorner),
     tint: Color = MaterialTheme.colorScheme.primaryContainer,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -385,7 +386,7 @@ fun GlassSurface(
     // 图底关系由结构保证
     val alphaScale = 1.30f - 0.75f * transparency
     val base = if (dark) {
-        Color(0xFF1A1D21).copy(alpha = (tier.bgAlpha + 0.10f) * alphaScale)
+        GlassTokens.DarkGlassBase.copy(alpha = (tier.bgAlpha + 0.10f) * alphaScale)
     } else {
         // 2026-10-25 壁纸舞台灰字可读性：浅色主题卡面 +0.12 白——灰字（onSurfaceVariant）
         // 需要稳定浅色衬底，壁纸照片的暗区透过薄卡面会让深灰字不可读（用户实报）。
@@ -421,12 +422,12 @@ fun GlassSurface(
         Build.VERSION.SDK_INT >= 33 &&
         liquidGlass &&
         shape is CornerBasedShape
-    // 真折射磨砂半径跟随全局磨砂强度（与 GlassOverlaySurface 同源 4-20dp：
-    // 0%=通透见底 4dp，100%=重磨砂 20dp）
-    val realBlur = (4f + 16f * frost).dp
-    // 边缘折射（2026-10-21 对齐教程：深度 18dp = 折射带宽度；位移随折射强度缩放）
+    // 真折射磨砂半径跟随全局磨砂强度（与 GlassOverlaySurface 同源 GlassTokens.frostBlur
+    // 4-20dp：0%=通透见底 4dp，100%=重磨砂 20dp）
+    val realBlur = GlassTokens.frostBlur(frost)
+    // 边缘折射（2026-10-21 对齐教程：深度 = 折射带宽度；位移随折射强度缩放）
     val realRefraction = ThemeEffects.GlassRefractionStrength.current.coerceIn(0f, 1f)
-    val realLensHeight = 18.dp
+    val realLensHeight = GlassTokens.RefractionBand
     // 2026-10-24 卡片边缘强化：位移曲线 0.2+1.4r → 0.4+1.6r（默认 r=0.6 时
     // 18.7dp → 24.5dp）——边缘弯折更明显，折射带承担轮廓定义
     val realLensAmount = 18.dp * (0.4f + 1.6f * realRefraction)
@@ -595,7 +596,7 @@ fun MediaGlassSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     var m = modifier.clip(shape)
-    Box(modifier = m.background(Color.Black.copy(alpha = 0.60f))) {
+    Box(modifier = m.background(Color.Black.copy(alpha = GlassTokens.MediaGlassBlackAlpha))) {
         // 顶部高光（白色 18%）—— 给深色玻璃一个微妙的"反光"，模拟 iOS 控制层
         Box(
             Modifier
@@ -740,7 +741,7 @@ fun GlassBackground(
                     alignment = Alignment.TopCenter,
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(28.dp)
+                        .blur(GlassTokens.WallpaperBlur)
                 )
                 // 可读性 scrim：深色压暗（前景白字对比）、浅色提亮（前景黑字对比）——
                 // 只压壁纸明度，不压色相，玻璃磨砂后仍有真实色彩

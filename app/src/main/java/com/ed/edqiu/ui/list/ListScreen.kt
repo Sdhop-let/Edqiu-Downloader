@@ -954,14 +954,21 @@ private fun InboxListHeader(
                         }
                     )
                     if (searchQuery.isNotEmpty()) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "清空搜索",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        // 触控目标 ≥44dp（阶段 7 无障碍）：16dp 裸图标可点区过小，
+                        // 包一层居中命中区（视觉不变），语义仍由图标 contentDescription 提供
+                        Box(
                             modifier = Modifier
-                                .size(16.dp)
-                                .pressableNoRipple { onSearchChange("") }
-                        )
+                                .size(44.dp)
+                                .pressableNoRipple { onSearchChange("") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "清空搜索",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
 

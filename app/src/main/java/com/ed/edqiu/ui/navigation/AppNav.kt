@@ -105,6 +105,10 @@ fun EdqiuApp(container: AppContainer) {
         .collectAsStateWithLifecycle(initialValue = true)
     val liquidGlass by container.settingsRepository.liquidGlassEnabledFlow
         .collectAsStateWithLifecycle(initialValue = true)
+    // 应用内「减少动态效果」（阶段 7 无障碍）：与系统动画缩放偏好在
+    // rememberReduceMotion() 内合并生效（系统开 = 强制生效）
+    val appReduceMotion by container.settingsRepository.reduceMotionFlow
+        .collectAsStateWithLifecycle(initialValue = false)
     val hapticStrength by container.settingsRepository.hapticStrengthFlow
         .collectAsStateWithLifecycle(initialValue = 2)
     // 玻璃外观三项（v1.8.0）：描边粗细 / 亮边强度 / 压暗程度（2026-10-21 描边颜色已移除）
@@ -146,6 +150,7 @@ fun EdqiuApp(container: AppContainer) {
         ThemeEffects.GlassFrostStrength provides frostStrength,
         ThemeEffects.GlassRefractionStrength provides refractionIntensity,
         ThemeEffects.LiquidGlassEnabled provides liquidGlass,
+        ThemeEffects.ReduceMotion provides appReduceMotion,
         ThemeEffects.GlassEdgeWidth provides glassEdgeWidth,
         ThemeEffects.GlassEdgeLightStrength provides glassLightStrength,
         // 光学三项（2026-10-21 对齐液态玻璃教程）：玻璃描边颜色注入已移除
@@ -353,7 +358,7 @@ fun EdqiuApp(container: AppContainer) {
                                     .layerBackdrop(appBackdrop)
                             ) {
                                 GlassBackground(
-                                    blurRadius = (frostStrength * frostStrength * 64f).dp
+                                    blurRadius = com.ed.edqiu.ui.theme.GlassTokens.backdropBlur(frostStrength)
                                 ) {
                                     // ===== 常驻主界面：浮层打开时按过渡规格以 1/3 速向左
                                     // 滑出并淡出（alpha 1→0.3），随右缘拖拽跟手可逆。

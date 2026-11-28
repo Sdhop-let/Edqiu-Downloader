@@ -31,6 +31,7 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.ed.edqiu.ui.theme.GlassTokens
 import com.ed.edqiu.ui.theme.ThemeEffects
 
 /**
@@ -94,7 +95,7 @@ fun rememberRealGlassAvailable(): Boolean {
 @Composable
 fun GlassOverlaySurface(
     modifier: Modifier = Modifier,
-    shape: CornerBasedShape = RoundedCornerShape(24.dp),
+    shape: CornerBasedShape = RoundedCornerShape(GlassTokens.CardCorner),
     style: OverlayGlassStyle = OverlayGlassStyle.Light,
     blurRadius: Dp? = null,
     // 2026-10-21 对齐液态玻璃教程：玻璃深度 14→18dp（Depth=20 的对应物），
@@ -116,8 +117,8 @@ fun GlassOverlaySurface(
 ) {
     val backdrop = LocalAppBackdrop.current
     val liquidGlass = ThemeEffects.LiquidGlassEnabled.current
-    // 磨砂度随「磨砂强度」取值（0%=通透见底 4dp，100%=重磨砂 20dp）
-    val effectiveBlur = blurRadius ?: ((4f + 16f * ThemeEffects.GlassFrostStrength.current).dp)
+    // 磨砂度随「磨砂强度」取值（GlassTokens.frostBlur：0%=通透见底 4dp，100%=重磨砂 20dp）
+    val effectiveBlur = blurRadius ?: GlassTokens.frostBlur(ThemeEffects.GlassFrostStrength.current)
     // Android 13+（RuntimeShader/AGSL 折射）；31/32 设备走回退——RenderEffect 离屏渲染
     // 曾因 v1.4.8 白框事故被禁（当时归因 ColorOS，2026-10-22 实机实验证伪该归因）；
     // 回退路径保留渐变模拟是兼容与性能保守选择，非 OS 限制
@@ -187,7 +188,7 @@ private fun RealGlassOverlay(
     // 表面色（透明度：0=实 0.58，1=透 0.16；Dark 风格（媒体条）保持可读下限）
     val surface = when (style) {
         OverlayGlassStyle.Light ->
-            if (darkTheme) Color(0xFF1A1D21).copy(alpha = 0.62f - 0.36f * t)
+            if (darkTheme) GlassTokens.DarkGlassBase.copy(alpha = 0.62f - 0.36f * t)
             else Color.White.copy(alpha = 0.58f - 0.42f * t)
         OverlayGlassStyle.Dark -> Color(0xFF14181C).copy(alpha = 0.80f - 0.28f * t)
     }
@@ -334,7 +335,7 @@ private fun FallbackDarkGlassSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     // 2026-09-21 投影已移除（原 12dp shadow，投影透出成因同上）。
-    Box(modifier = modifier.clip(shape).background(Color.Black.copy(alpha = 0.60f))) {
+    Box(modifier = modifier.clip(shape).background(Color.Black.copy(alpha = GlassTokens.MediaGlassBlackAlpha))) {
         Box(
             Modifier
                 .matchParentSize()

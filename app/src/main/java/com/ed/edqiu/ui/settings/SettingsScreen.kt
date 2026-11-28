@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Layers
@@ -1055,6 +1056,8 @@ private fun ThemeSettingsSection(
     val glassAppearanceIsDefault by settings.glassAppearanceIsDefaultFlow
         .collectAsStateWithLifecycle(initialValue = true)
     val highRefreshRate by settings.highRefreshRateFlow.collectAsStateWithLifecycle(initialValue = true)
+    // 应用内「减少动效」（阶段 7 无障碍）：与系统动画缩放偏好合并生效
+    val appReduceMotion by settings.reduceMotionFlow.collectAsStateWithLifecycle(initialValue = false)
     val hapticStrength by settings.hapticStrengthFlow.collectAsStateWithLifecycle(initialValue = 2)
     // 2026-10：「返回手势」假开关已移除（predictiveBackFlow 全工程无消费者，
     // manifest enableOnBackInvokedCallback=false 固定关闭），不再读取该配置。
@@ -1375,6 +1378,21 @@ private fun ThemeSettingsSection(
                     DynamicSwitch(
                         checked = highRefreshRate,
                         onCheckedChange = { scope.launch { settings.setHighRefreshRate(it) } }
+                    )
+                }
+            )
+            ThinDivider()
+            // 减少动效（阶段 7 无障碍）：装饰性动画降级为淡入淡出/跳变。
+            // 系统已在「无障碍 → 移除动画」或开发者选项把动画缩放调为 0 时会自动生效，
+            // 此时本开关为冗余（两处开启互不冲突，任一生效即可）
+            SettingItemRow(
+                icon = Icons.Outlined.AccessibilityNew,
+                title = "减少动效",
+                subtitle = "关闭按压缩放、转场滑动等装饰性动画，仅保留淡入淡出；系统「移除动画」开启时自动生效，此开关为冗余",
+                trailing = {
+                    DynamicSwitch(
+                        checked = appReduceMotion,
+                        onCheckedChange = { scope.launch { settings.setReduceMotion(it) } }
                     )
                 }
             )

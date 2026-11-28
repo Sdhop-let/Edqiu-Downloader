@@ -34,6 +34,15 @@ object ThemeEffects {
     /** 液态玻璃全局开关。true = 真折射玻璃质感；false = 普通哑光面板（透明度/磨砂仍可调）。 */
     val LiquidGlassEnabled = staticCompositionLocalOf { true }
 
+    /**
+     * 应用内「减少动态效果」开关（阶段 7 无障碍，默认 false）。
+     * 与系统动画缩放偏好合并生效（系统开 = 强制生效，本开关只做额外关闭），
+     * 合并逻辑见 [com.ed.edqiu.ui.util.ReduceMotionResolver]，消费入口
+     * [com.ed.edqiu.ui.util.rememberReduceMotion]；AppNav 顶层从
+     * SettingsRepository.reduceMotionFlow 注入。
+     */
+    val ReduceMotion = staticCompositionLocalOf { false }
+
     // ── 玻璃外观（v1.8.0 新增；默认值均为中性元 = v1.7.0 观感） ──
 
     /**

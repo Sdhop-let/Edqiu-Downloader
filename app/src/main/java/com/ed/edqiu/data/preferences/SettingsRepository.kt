@@ -158,6 +158,15 @@ class SettingsRepository(context: Context) {
     val liquidGlassEnabledFlow: Flow<Boolean> =
         safeData.map { it[LIQUID_GLASS_ENABLED] ?: true }
 
+    /**
+     * 应用内「减少动态效果」开关（阶段 7 无障碍，默认 OFF）：
+     * 与系统动画缩放偏好合并生效——系统偏好开启（任一动画缩放 = 0）= 强制减少动效；
+     * 本开关只做额外关闭（系统未减时用户可只在应用内减）。
+     * 合并逻辑见 ui/util/ReduceMotionResolver，消费入口 rememberReduceMotion()。
+     */
+    val reduceMotionFlow: Flow<Boolean> =
+        safeData.map { it[REDUCE_MOTION] ?: false }
+
     /** 界面缩放 0.5-1.0（默认 0.8 = 80%）；同时缩放 density（dp 排版/卡片）与字号（sp） */
     val displayScaleFlow: Flow<Float> =
         safeData.map { it[DISPLAY_SCALE] ?: 0.8f }
@@ -354,6 +363,11 @@ class SettingsRepository(context: Context) {
         editSafe { it[LIQUID_GLASS_ENABLED] = enabled }
     }
 
+    /** 应用内「减少动态效果」开关（见 reduceMotionFlow 注释）。 */
+    suspend fun setReduceMotion(enabled: Boolean) {
+        editSafe { it[REDUCE_MOTION] = enabled }
+    }
+
     suspend fun setDisplayScale(scale: Float) {
         editSafe { it[DISPLAY_SCALE] = scale.coerceIn(0.5f, 1.0f) }
     }
@@ -413,6 +427,7 @@ class SettingsRepository(context: Context) {
         private val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
         private val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         private val LIQUID_GLASS_ENABLED = booleanPreferencesKey("liquid_glass_enabled")
+        private val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
         private val DISPLAY_SCALE = floatPreferencesKey("display_scale")
         private val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         // 我的页身份区（2026-11-07）：昵称 / ID / 头像
