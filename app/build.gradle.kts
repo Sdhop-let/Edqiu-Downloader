@@ -104,6 +104,23 @@ android {
         buildConfig = true
     }
 
+    // 2026-11-28 修复 `gradlew tasks` 失败（generate*ComposePreviewRunfiles 创建失败）：
+    // 根因有两层。① AGP 9.0 起默认 android.onlyEnableUnitTestForTheTestedBuildType=true，
+    //   release variant 没有 unit test component；AGP 9.5 起为每个启用 Compose 的 variant
+    //   注册 generate<Variant>ComposePreviewRunfiles 任务，创建时查找单测组件，release 缺失
+    //   即抛 "Unit tests are disabled for this variant"（同款问题见 resource-pruner-plugin
+    //   issue #57）。② debug variant 有单测组件，但 runfiles 任务还要求资源打包
+    //   （unitTests.isIncludeAndroidResources 默认 false，见 TEST_BASELINE.md §1.1）。
+    // 修复：androidComponents.beforeVariants 对 release 显式恢复单测组件（HasUnitTestBuilder
+    //   API，实验属性 onlyEnableUnitTestForTheTestedBuildType 设 false 实测不生效）；
+    //   开启资源打包。副作用仅是 release 侧多注册一套 testReleaseUnitTest 任务（默认不执行）
+    //   与 JVM 单测多做一次资源处理（test 基线 88 用例已在验证阶段复跑确认）。
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -111,6 +128,80 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+}
+
+// 2026-11-28：恢复 release variant 的 unit test component（见上方 testOptions 注释）。
+// AGP 9.5 的 generateReleaseComposePreviewRunfiles 创建时要求单测组件存在，缺了会让
+// `gradlew tasks` 直接失败；AGP 9.0 起的 onlyEnableUnitTestForTheTestedBuildType 默认
+// 把 release 单测组件剥掉了，这里显式恢复（testReleaseUnitTest 仅注册、默认不执行）。
+androidComponents {
+    beforeVariants { variantBuilder ->
+        if (variantBuilder.buildType == "release") {
+            (variantBuilder as? com.android.build.api.variant.HasUnitTestBuilder)
+                ?.let { it.enableUnitTest = true }
+        }
+    }
+}
+
+// ---- 2026-11-28 16KB 内存页兼容（P0）：构建期载荷后处理 + ELF 对齐扫描门禁 ----
+// 背景：youtubedl-android 0.18.1 的 ffmpeg zip 载荷（libffmpeg.zip.so）内 5 个 libwebp 系
+// 库仍为 4KB 页对齐（上游 issue yausername/youtubedl-android#365，libavcodec 的 DT_NEEDED
+// 直接依赖 libwebpmux/libwebp，不可删除只能替换）。tools/fix_ffmpeg_webp16k.py 在
+// mergeXxxNativeLibs 之后、stripXxxDebugSymbols 之前，把中间产物里载荷内 5 个库替换为
+// tools/webp16k/arm64-v8a/ 下 16KB 对齐的同 SONAME 重链库（导出符号面 100% 对等）。
+// tools/scan_elf_alignment.py 在 assemble 之后扫描 APK 内全部 ELF（含嵌套 zip 递归），
+// 任一 p_align < 0x4000 即 fail build，防止回归。
+// 注意：task 挂点与 AGP 9.5.1 中间产物路径按 5f18ab7 实测目录
+// （merged_native_libs/<variant>/merge<V>NativeLibs/out）接线，主控统一验证。
+val ffmpegWebp16kFixScript = rootProject.file("tools/fix_ffmpeg_webp16k.py")
+val elfScanScript = rootProject.file("tools/scan_elf_alignment.py")
+
+fun createWebp16kFixTask(variant: String): TaskProvider<Exec> =
+    tasks.register<Exec>("fixFfmpegWebp16k${variant.replaceFirstChar { it.uppercase() }}") {
+        group = "16kb-compat"
+        description = "Replace 4KB-aligned libwebp* libs inside libffmpeg.zip.so ($variant)"
+        // mergeXxxNativeLibs 产出 merged_native_libs/<variant>/merge<V>NativeLibs/out
+        dependsOn("merge${variant.replaceFirstChar { it.uppercase() }}NativeLibs")
+        commandLine(
+            "python",
+            ffmpegWebp16kFixScript.absolutePath,
+            layout.buildDirectory
+                .dir("intermediates/merged_native_libs/$variant/merge${variant.replaceFirstChar { it.uppercase() }}NativeLibs/out")
+                .get()
+                .asFile.absolutePath
+        )
+        // 目录不存在（首次构建前）时脚本自身以 0 退出，无需额外 onlyIf
+        outputs.upToDateWhen { false }
+    }
+
+fun createElfScanTask(variant: String): TaskProvider<Exec> =
+    tasks.register<Exec>("scanElfAlignment${variant.replaceFirstChar { it.uppercase() }}") {
+        group = "16kb-compat"
+        description = "Verify all ELF p_align >= 16KB inside $variant APK (nested zips included)"
+        dependsOn("assemble${variant.replaceFirstChar { it.uppercase() }}")
+        commandLine(
+            "python",
+            elfScanScript.absolutePath,
+            layout.buildDirectory
+                .file("outputs/apk/$variant/app-$variant.apk")
+                .get()
+                .asFile.absolutePath
+        )
+        outputs.upToDateWhen { false }
+    }
+
+listOf("debug", "release").forEach { variant ->
+    val cap = variant.replaceFirstChar { it.uppercase() }
+    val fixTask = createWebp16kFixTask(cap)
+    val scanTask = createElfScanTask(cap)
+    // fix 必须跑在 strip（strip 的输入即 fix 修改的 merged 产物）之前
+    tasks.matching { it.name == "strip${cap}DebugSymbols" }.configureEach {
+        dependsOn(fixTask)
+    }
+    // scan 在 assemble 完成后作为 finalizer 执行（不合规直接 fail build）
+    tasks.matching { it.name == "assemble$cap" }.configureEach {
+        finalizedBy(scanTask)
     }
 }
 
