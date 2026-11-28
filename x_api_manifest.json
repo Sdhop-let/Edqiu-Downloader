@@ -20,6 +20,14 @@
   "webdavPresets": [],
   "announcements": [
     {
+      "id": "e013-upgrade-notice",
+      "severity": "warn",
+      "text": "E-0.1.3 已发布：媒体库收藏/合集/回收站、播放队列与画中画、加密备份、安装包体积减半。旧版本仍可继续使用，建议尽快在「设置 → 检查更新」升级。",
+      "url": "https://github.com/Sdhop-let/Edqiu-Downloader/releases/tag/vE-0.1.3",
+      "once": false,
+      "maxApp": 102
+    },
+    {
       "id": "e012-cloud-features",
       "severity": "info",
       "text": "Edqiu E-0.1.2 云控能力上线：yt-dlp 引擎支持每日后台自动更新（设置页可关）；WebDAV 网盘预设、FXTwitter/Bluesky 端点支持云端热更，无需等发版；保持代理开启即可自动接收后续配置与公告。",
