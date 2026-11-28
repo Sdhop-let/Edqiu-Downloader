@@ -79,7 +79,15 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // 2026-11-29 阶段 8：release 开启 R8 全量收缩 + 资源收缩（此前 minify=false，
+            // 5 DEX 62.9MB 是 APK 119.88MB 的大头）。keep 规则统一在 proguard-rules.pro
+            // 维护（宁多勿缺：序列化/Room/Worker/JNI 载荷/DI 反射面全部显式 keep）。
+            // - 产物：app/build/outputs/apk/release/app-release.apk（体积显著下降）
+            // - mapping.txt 留档：app/build/outputs/mapping/release/mapping.txt——
+            //   发版必须随 apk_backups 归档保存，否则线上混淆 crash 无法还原堆栈。
+            // - 真机冒烟是唯一充分验证（JVM 单测不跑 release 变体），见 docs/RELEASE_CHECKLIST.md。
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
