@@ -31,6 +31,19 @@ class AppContainer(context: Context) {
 
     private val database: EdqiuDatabase = EdqiuDatabase.getDatabase(context)
 
+    // 阶段4 v18（2026-11-28）：媒体域数据库（twitter_downloader.db）装配点——
+    // 媒体库/收藏/合集/标签/播放进度/回收站 DAO 统一从本容器取用
+    val appDatabase: com.ed.edqiu.data.database.AppDatabase =
+        com.ed.edqiu.data.database.AppDatabase.getInstance(context)
+
+    val mediaCollectionDao get() = appDatabase.mediaCollectionDao()
+
+    val mediaTagDao get() = appDatabase.mediaTagDao()
+
+    val playbackProgressDao get() = appDatabase.playbackProgressDao()
+
+    val deletedMediaDao get() = appDatabase.deletedMediaDao()
+
     private val metadataFetcher: MetadataFetcher = MetadataFetcher(context.applicationContext)
 
     private val downloadMonitor: DownloadMonitor = DownloadMonitor(context)

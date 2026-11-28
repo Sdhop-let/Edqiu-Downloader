@@ -25,7 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
@@ -145,7 +147,9 @@ private enum class LibraryScanTrigger {
 private enum class LibraryFilter(val label: String) {
     ALL("全部"),
     VIDEO("视频"),
-    IMAGE("图片")
+    IMAGE("图片"),
+    // 阶段4 v18 收藏智能合集入口（收藏数据仍在客户端过滤，S4 再下推 SQL）
+    FAVORITES("收藏")
 }
 
 /**
@@ -183,6 +187,8 @@ fun MediaLibraryScreen(
             allItems.sumOf { it.fileSize.coerceAtLeast(0L) }
         )
     }
+    // 阶段4 v18：收藏数量（收藏筛选胶囊）
+    val favoriteCount = remember(allItems) { allItems.count { it.isFavorite } }
     val scope = rememberCoroutineScope()
     var syncMessage by remember { mutableStateOf<String?>(null) }
     var syncToken by remember { mutableStateOf(0) }
@@ -307,6 +313,7 @@ fun MediaLibraryScreen(
             LibraryFilter.ALL -> allItems
             LibraryFilter.VIDEO -> allItems.filter { it.mediaType == MediaType.VIDEO }
             LibraryFilter.IMAGE -> allItems.filter { it.mediaType == MediaType.IMAGE }
+            LibraryFilter.FAVORITES -> allItems.filter { it.isFavorite }
         }
     }
     val items = remember(filteredByType, searchQuery) {
@@ -467,6 +474,7 @@ fun MediaLibraryScreen(
             filter = filter,
             videoCount = videoCount,
             imageCount = imageCount,
+            favoriteCount = favoriteCount,
             onFilterChange = { filter = it },
             searchActive = searchActive,
             onSearchToggle = {
@@ -524,6 +532,8 @@ fun MediaLibraryScreen(
                     infoHidden = entity.filePath == infoHiddenFor && !infoRevealed,
                     // 2026-10-03 批次D：播放返回定位落定后的目标卡片高亮脉冲（1.2s 自动淡出）
                     highlighted = entity.filePath == highlightedPath,
+                    // 阶段4 v18 收藏链路
+                    onToggleFavorite = { historyViewModel.toggleFavorite(entity) },
                     onShare = {
                         runCatching {
                             val file = File(entity.filePath)
@@ -681,6 +691,8 @@ private fun MediaLibraryFixedBar(
     filter: LibraryFilter,
     videoCount: Int,
     imageCount: Int,
+    // 阶段4 v18：收藏筛选胶囊
+    favoriteCount: Int,
     onFilterChange: (LibraryFilter) -> Unit,
     searchActive: Boolean,
     onSearchToggle: () -> Unit,
@@ -747,7 +759,8 @@ private fun MediaLibraryFixedBar(
             val options = listOf(
                 Triple(LibraryFilter.ALL, "全部", allCount),
                 Triple(LibraryFilter.VIDEO, "视频", videoCount),
-                Triple(LibraryFilter.IMAGE, "图片", imageCount)
+                Triple(LibraryFilter.IMAGE, "图片", imageCount),
+                Triple(LibraryFilter.FAVORITES, "收藏", favoriteCount)
             )
             options.forEach { (value, label, count) ->
                 val selected = filter == value
@@ -1053,6 +1066,8 @@ private fun GridMediaCard(
     onPlay: (coverBounds: Rect?) -> Unit,
     onShare: () -> Unit,
     onDelete: (deleteLocalFile: Boolean) -> Unit,
+    // 阶段4 v18 收藏链路：卡片菜单「收藏/取消收藏」
+    onToggleFavorite: () -> Unit = {},
     // 播放返回定位的落点来源
     onCoverBounds: ((Rect) -> Unit)? = null,
     // 容器变形退场：true 时信息行隐藏（播放层正缩小飞向本卡片）
@@ -1146,6 +1161,18 @@ private fun GridMediaCard(
                         )
                     }
                 }
+                // 阶段4 v18 收藏角标（左上角红心）
+                if (entity.isFavorite) {
+                    Icon(
+                        Icons.Filled.Favorite,
+                        contentDescription = "已收藏",
+                        tint = Color(0xFFE11D48),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .size(16.dp)
+                    )
+                }
                 // 时长胶囊（视频，右下角）
                 if (entity.mediaType == MediaType.VIDEO && entity.duration > 0) {
                     Surface(
@@ -1172,6 +1199,18 @@ private fun GridMediaCard(
                             text = { Text("分享") },
                             leadingIcon = { Icon(Icons.Outlined.Share, null) },
                             onClick = { showMenu = false; onShare() }
+                        )
+                        // 阶段4 v18 收藏（卡片菜单项，对齐现有 分享/删除 菜单风格）
+                        DropdownMenuItem(
+                            text = { Text(if (entity.isFavorite) "取消收藏" else "收藏") },
+                            leadingIcon = {
+                                Icon(
+                                    if (entity.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    null,
+                                    tint = if (entity.isFavorite) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            onClick = { showMenu = false; onToggleFavorite() }
                         )
                         DropdownMenuItem(
                             text = { Text("删除") },

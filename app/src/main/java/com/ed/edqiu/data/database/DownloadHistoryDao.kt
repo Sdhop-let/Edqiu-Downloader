@@ -155,5 +155,29 @@ interface DownloadHistoryDao {
     /** 回填宽高（显示尺寸，视频已旋转校正；仅 id 精确命中，幂等由「null 才查」保证）。 */
     @Query("UPDATE download_history SET mediaWidth = :w, mediaHeight = :h WHERE id = :id")
     suspend fun updateMediaDimensions(id: String, w: Int, h: Int)
+
+    // ── 阶段4 v18（2026-11-28）：收藏 + keyset 分页（设计文档 §3.2/§3.4）──
+    /** 收藏/取消收藏（favoritedAt=收藏时刻，取消时置 null）。 */
+    @Query(
+        "UPDATE download_history SET isFavorite = :favorite, favoritedAt = :favoritedAt WHERE id = :id"
+    )
+    suspend fun setFavorite(id: String, favorite: Boolean, favoritedAt: Long?)
+
+    /** 收藏视图（收藏智能合集数据源；收藏时间倒序，null 收藏时间垫底）。 */
+    @Query(
+        """
+        SELECT * FROM download_history
+        WHERE isFavorite = 1
+        ORDER BY (favoritedAt IS NULL) ASC, favoritedAt DESC
+        """
+    )
+    fun observeFavorites(): Flow<List<DownloadHistoryEntity>>
+
+    /**
+     * keyset 分页（§3.4，不引入 Paging3）：游标 = (COALESCE(publishedAt, completedAt), id)，
+     * 与现有排序准则一致。beforeTime=0 表示取首页。SQL 定义见 SmartCollectionQueries.MEDIA_PAGE。
+     */
+    @Query(com.ed.edqiu.data.database.media.SmartCollectionQueries.MEDIA_PAGE)
+    suspend fun getMediaPage(beforeTime: Long, beforeId: String, limit: Int): List<DownloadHistoryEntity>
 }
 

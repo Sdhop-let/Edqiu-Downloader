@@ -1,5 +1,6 @@
 ﻿package com.ed.edqiu.data.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -13,6 +14,9 @@ import com.ed.edqiu.data.model.MediaType
         Index(value = ["url"]),
         Index(value = ["publishedAt"]),
         Index(value = ["phash"]),
+        // 阶段4 v18（设计文档 §3.3）：智能合集按作者过滤 + 收藏视图
+        Index(value = ["uploader"]),
+        Index(value = ["isFavorite"]),
     ]
 )
 data class DownloadHistoryEntity(
@@ -44,5 +48,22 @@ data class DownloadHistoryEntity(
     /** 媒体显示宽（px）；null=未知。 */
     val mediaWidth: Int? = null,
     /** 媒体显示高（px）；null=未知。 */
-    val mediaHeight: Int? = null
+    val mediaHeight: Int? = null,
+    // ── 阶段4 v18 新增列（设计文档 §3.2；迁移 MIGRATION_17_18 逐字段对应，默认值必须一致）──
+    /** 收藏（2026-11-28 v18；全部存量行默认 false）。 */
+    @ColumnInfo(name = "isFavorite", defaultValue = "0")
+    val isFavorite: Boolean = false,
+    /** 收藏时间（epoch ms；null=未收藏/旧数据，收藏智能合集排序用）。 */
+    val favoritedAt: Long? = null,
+    /** 内容 SHA-256（null=未计算；查重第一层，文件内容不进 Room、哈希进）。 */
+    val sha256: String? = null,
+    /** 视频编码（null=未探测，MediaMetadataRetriever 回填）。 */
+    val videoCodec: String? = null,
+    /** 视频码率（bps；null=未探测）。 */
+    val videoBitrate: Long? = null,
+    /** 视频帧率（fps；null=未探测）。 */
+    val videoFrameRate: Double? = null,
+    /** 文件缺失标记（S7 接管 cleanGhostRows 删行语义；存量默认 false）。 */
+    @ColumnInfo(name = "fileMissing", defaultValue = "0")
+    val fileMissing: Boolean = false
 )

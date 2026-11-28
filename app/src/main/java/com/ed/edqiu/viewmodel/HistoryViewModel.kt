@@ -47,8 +47,14 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
             initialValue = 0
         )
 
-    fun deleteHistory(entity: DownloadHistoryEntity, deleteLocalFile: Boolean = false) {
+    /** 收藏/取消收藏（阶段4 v18 收藏链路；收藏状态由 DB Flow 自动刷新到列表）。 */
+    fun toggleFavorite(entity: DownloadHistoryEntity) {
         viewModelScope.launch {
+            repository.setFavorite(entity.id, !entity.isFavorite)
+        }
+    }
+
+    fun deleteHistory(entity: DownloadHistoryEntity, deleteLocalFile: Boolean = false) {        viewModelScope.launch {
             // 2026-10 整改：文件 exists/delete 与偏好写入移出主线程（旧实现 Main 上做磁盘 IO）
             val deleted = withContext(Dispatchers.IO) {
                 if (deleteLocalFile) {

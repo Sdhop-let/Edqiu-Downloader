@@ -38,5 +38,13 @@ class HistoryRepository(context: Context) {
     suspend fun updateMediaDimensions(id: String, width: Int, height: Int) =
         dao.updateMediaDimensions(id, width, height)
 
+    // ── 阶段4 v18 收藏链路（2026-11-28）──
+    /** 收藏/取消收藏（取消时清收藏时间）。 */
+    suspend fun setFavorite(id: String, favorite: Boolean) =
+        dao.setFavorite(id, favorite, if (favorite) System.currentTimeMillis() else null)
+
+    /** 收藏视图（收藏智能合集；收藏时间倒序）。 */
+    fun observeFavorites(): Flow<List<DownloadHistoryEntity>> = dao.observeFavorites()
+
     suspend fun clearAll() = dao.clearAll()
 }

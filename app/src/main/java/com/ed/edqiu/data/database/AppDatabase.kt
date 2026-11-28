@@ -8,6 +8,17 @@ import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.ed.edqiu.data.database.media.CollectionMediaCrossRef
+import com.ed.edqiu.data.database.media.DeletedMediaEntity
+import com.ed.edqiu.data.database.media.MediaCollectionDao
+import com.ed.edqiu.data.database.media.MediaCollectionEntity
+import com.ed.edqiu.data.database.media.MediaLibMigrations
+import com.ed.edqiu.data.database.media.MediaTagDao
+import com.ed.edqiu.data.database.media.MediaTagCrossRef
+import com.ed.edqiu.data.database.media.PlaybackProgressDao
+import com.ed.edqiu.data.database.media.PlaybackProgressEntity
+import com.ed.edqiu.data.database.media.DeletedMediaDao
+import com.ed.edqiu.data.database.media.TagEntity
 import com.ed.edqiu.data.model.MediaType
 
 @Database(
@@ -15,9 +26,21 @@ import com.ed.edqiu.data.model.MediaType
         DownloadHistoryEntity::class,
         SubscriptionEntity::class,
         SubscriptionMessageEntity::class,
+        // 阶段4 v18（2026-11-28）：媒体资源管理中心 6 新表（设计文档 §3.2/§7）
+        MediaCollectionEntity::class,
+        CollectionMediaCrossRef::class,
+        TagEntity::class,
+        MediaTagCrossRef::class,
+        PlaybackProgressEntity::class,
+        DeletedMediaEntity::class,
     ],
-    version = 17,
-    exportSchema = false
+    version = 18,
+    // 2026-11-28 阶段4 S0：首次开启 schema 导出（room.schemaLocation 早已配置于
+    // app/build.gradle.kts ksp 块）——本次编译生成 17.json 基线。
+    // ⚠️ 待真机验证（设计文档 R-1）：17.json 由实体定义反推生成，与历史手写迁移 SQL
+    // 可能存在微小漂移；生产设备数据库禁止任何操作，风险由迁移测试 + 用户装机验收覆盖。
+    // 17.json 一经生成即锁定基线，后续版本递增（v18 起）不再改动它。
+    exportSchema = true
 )
 @TypeConverters(AppDatabase.Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -27,6 +50,15 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun subscriptionDao(): SubscriptionDao
 
     abstract fun subscriptionMessageDao(): SubscriptionMessageDao
+
+    // ── 阶段4 v18 媒体库 DAO ──
+    abstract fun mediaCollectionDao(): MediaCollectionDao
+
+    abstract fun mediaTagDao(): MediaTagDao
+
+    abstract fun playbackProgressDao(): PlaybackProgressDao
+
+    abstract fun deletedMediaDao(): DeletedMediaDao
 
     class Converters {
         @TypeConverter
@@ -330,6 +362,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * 阶段4（v18，2026-11-28）：媒体资源管理中心——download_history 加 7 列
+         * （isFavorite/favoritedAt/sha256/videoCodec/videoBitrate/videoFrameRate/fileMissing）
+         * + 6 新表（合集/交叉表/标签/标签交叉表/播放进度/媒体回收站），全部增量 DDL
+         * （ALTER ADD COLUMN + CREATE TABLE/INDEX，无 DROP，存量数据零搬运）。
+         * 完整 SQL 见 media/MediaLibMigrations.kt；回滚 = revert 提交（旧代码忽略新列新表）。
+         */
+        val MIGRATION_17_18 = MediaLibMigrations.MIGRATION_17_18
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -341,7 +382,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
                     MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
                     MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13,
-                    MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17
+                    MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
+                    MIGRATION_17_18
                 )
                 // 2026-10 安全整改：移除 fallbackToDestructiveMigration()——
                 // 升级路径 schema 漂移时它会把整库（下载历史/任务/订阅）静默删除重建。

@@ -129,6 +129,15 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    // 2026-11-28 阶段4 迁移测试：Room schema json（17.json/18.json 基线）作为 androidTest
+    // assets，供 MigrationTestHelper 运行时读取（createDatabase / runMigrationsAndValidate）。
+    // 与 EdqiuDatabase 既有 androidTest 手写 SQL 模式并存；AppDatabase 17→18 起走快照校验。
+    sourceSets {
+        getByName("androidTest") {
+            assets.srcDirs(files("$projectDir/schemas"))
+        }
+    }
 }
 
 // 2026-11-28：恢复 release variant 的 unit test component（见上方 testOptions 注释）。
@@ -266,4 +275,6 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.sqlite:sqlite-framework:2.4.0")
+    // 2026-11-28 阶段4：AppDatabase v17→v18 迁移测试（MigrationTestHelper，快照校验防线 R-5）
+    androidTestImplementation("androidx.room:room-testing:2.8.5")
 }
