@@ -256,8 +256,33 @@ interface DownloadHistoryDao {
     )
     fun observeRecentDownloads(limit: Int): Flow<List<DownloadHistoryEntity>>
 
-    /** 智能合集「重复媒体」候选（pHash 已计算；分组在内存做，真查重 S6 接入后生效）。 */
+    /** 智能合集「重复媒体」候选（pHash 分组/分层聚合在 Repository 内存做，S6 接入）。 */
     @Query(com.ed.edqiu.data.database.media.SmartCollectionQueries.PHASH_CANDIDATES)
     fun observePhashCandidates(): Flow<List<DownloadHistoryEntity>>
+
+    // ── 阶段4 S6（2026-11-28）：SHA-256 后台计算（查重第一层底料）──
+    /** SHA-256 补算候选（sha256 未计算且路径非空，最新优先；Worker 每轮限量）。 */
+    @Query(
+        """
+        SELECT * FROM download_history
+        WHERE sha256 IS NULL AND filePath != ''
+        ORDER BY completedAt DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getMissingSha256(limit: Int): List<DownloadHistoryEntity>
+
+    /** 写回内容哈希（按 id 精确命中；行已被删除时 0 行更新，调用方忽略）。 */
+    @Query("UPDATE download_history SET sha256 = :sha256 WHERE id = :id")
+    suspend fun setSha256(id: String, sha256: String)
+
+    // ── 阶段4 S7（2026-11-28）：文件缺失标记制（接管 cleanGhostRows 删行语义）──
+    /** 缺失标记置位/清除（按 id 精确命中；扫描核验与重定位共用）。 */
+    @Query("UPDATE download_history SET fileMissing = :missing WHERE id = :id")
+    suspend fun setFileMissing(id: String, missing: Boolean)
+
+    /** 缺失条目清单（「文件缺失」管理面板数据源）。 */
+    @Query("SELECT * FROM download_history WHERE fileMissing = 1 ORDER BY completedAt DESC")
+    fun observeMissingMedia(): Flow<List<DownloadHistoryEntity>>
 }
 

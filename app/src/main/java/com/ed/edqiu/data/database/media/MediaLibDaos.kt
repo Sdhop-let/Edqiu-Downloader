@@ -225,7 +225,7 @@ object SmartCollectionQueries {
     const val RECENT_DOWNLOADS =
         "SELECT h.* FROM download_history h ORDER BY h.completedAt DESC LIMIT :limit"
 
-    /** 重复媒体候选（pHash 分组在 VM 内存做，复用 HistoryViewModel.duplicateGroups 逻辑）。 */
+    /** 重复媒体候选（S6 分层聚合在 MediaLibRepository 内存做：SHA-256 完全相同 + pHash 视觉相似）。 */
     const val PHASH_CANDIDATES =
         "SELECT h.* FROM download_history h WHERE h.phash IS NOT NULL AND h.phash != 0"
 

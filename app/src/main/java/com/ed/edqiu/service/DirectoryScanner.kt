@@ -105,12 +105,12 @@ object DirectoryScanner {
                 Log.i(TAG, "Merged $mergedCount redownloaded duplicate video(s)")
             }
 
-            // 2026-10-24 幽灵行清理（联动补全）：文件被外部删除（文件管理器/清理工具）
-            // 后 DB 行残留——媒体库出现点开即坏的条目，且统计数虚高。扫描即核验：
-            // 文件不存在且非回收站隐藏 → 删行（磁盘文件级真相优先）。
-            val ghostCleaned = cleanGhostRows(context, dao)
-            if (ghostCleaned > 0) {
-                Log.i(TAG, "Cleaned $ghostCleaned ghost row(s) (file missing on disk)")
+            // S7 标记制（2026-11-28，任务书 7.4 不静默清除）：文件缺失 → fileMissing=1
+            // （保留 DB 行，用户可「重新定位」；此前删行会静默丢掉收藏/合集/标签等状态）；
+            // 文件重现（重定位拷回/外部移回）→ 清标记归位。
+            val ghostMarked = cleanGhostRows(context, dao)
+            if (ghostMarked > 0) {
+                Log.i(TAG, "Missing-file scan done: $ghostMarked row(s) state changed")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Directory scan failed", e)
@@ -192,21 +192,40 @@ object DirectoryScanner {
         return removed
     }
 
-    /** 幽灵行清理（2026-10-24）：文件已不在磁盘的 DB 行删除（回收站隐藏行跳过）。 */
+    /**
+     * 缺失核验（S7 标记制，2026-11-28）：逐行比对磁盘。
+     * - 文件不在盘 + 未标记 → fileMissing=1（保留 DB 行；回收站隐藏行、.trash/ 内路径跳过不动）；
+     * - 文件在盘 + 已标记 → fileMissing=0（重定位/外部移回归位）。
+     * 此前语义（2026-10-24 版）是文件缺失即删行——收藏/合集/标签随 FK CASCADE 静默丢失，
+     * 且用户无法找回记录；改为标记制后缺失条目在媒体库显示「文件缺失」角标并可重新定位。
+     *
+     * @return 本轮状态发生变化的行数（置位 + 清除）
+     */
     private suspend fun cleanGhostRows(
         context: Context,
         dao: com.ed.edqiu.data.database.DownloadHistoryDao
     ): Int {
         val hidden = HiddenHistoryPreferences(context)
-        var cleaned = 0
+        var changed = 0
         dao.getAllOnce().forEach { row ->
-            if (row.filePath.isBlank() || File(row.filePath).exists()) return@forEach
+            if (row.filePath.isBlank()) return@forEach
             if (hidden.isHidden(row.filePath)) return@forEach
-            dao.deleteById(row.id)
-            cleaned++
-            Log.i(TAG, "Ghost row cleaned (file missing): ${row.id}")
+            // .trash/ 内路径（移动竞态残留）不参与核验——回收站条目有自己的生命周期
+            if (com.ed.edqiu.data.repository.MediaTrashStore.isInsideTrash(File(row.filePath))) {
+                return@forEach
+            }
+            val exists = File(row.filePath).exists()
+            if (!exists && !row.fileMissing) {
+                dao.setFileMissing(row.id, true)
+                changed++
+                Log.i(TAG, "File missing marked: ${row.id}")
+            } else if (exists && row.fileMissing) {
+                dao.setFileMissing(row.id, false)
+                changed++
+                Log.i(TAG, "File missing cleared (relocated/reappeared): ${row.id}")
+            }
         }
-        return cleaned
+        return changed
     }
 
     private fun scanRoots(context: Context): List<File> {

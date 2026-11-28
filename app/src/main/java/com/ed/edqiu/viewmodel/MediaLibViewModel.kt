@@ -84,6 +84,27 @@ class MediaLibViewModel(application: Application) : AndroidViewModel(application
     val trash: StateFlow<List<DeletedMediaEntity>> = repository.observeTrash()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // ── S6 查重（两层标注：完全相同 / 视觉相似；绝不自动删除）──
+
+    /** 分层查重结果（Lazily 常驻：跨 Tab 存活，仅随历史变化在 Default 线程重算一次）。 */
+    val duplicateGroups: StateFlow<List<com.ed.edqiu.data.repository.DuplicateGroup>> =
+        repository.observeDuplicateGroups()
+            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    // ── S7 文件缺失 ──
+
+    /** 缺失条目清单（「文件缺失」面板数据源）。 */
+    val missingMedia: StateFlow<List<DownloadHistoryEntity>> = repository.observeMissingMedia()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** 重新定位（SAF 选定后）：内容拷回下载目录 + 更新路径 + 清缺失标记。 */
+    fun relocateMissing(entity: DownloadHistoryEntity, uri: android.net.Uri) {
+        viewModelScope.launch {
+            val ok = runCatching { repository.relocateMissingMedia(entity, uri) }.getOrDefault(false)
+            emit(if (ok) "已重新定位「${entity.filePath.substringAfterLast('/')}」" else "重定位失败：文件拷贝未成功")
+        }
+    }
+
     // ── 操作反馈（UI 收集后转 syncMessage）──
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)

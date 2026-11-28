@@ -11,7 +11,10 @@ import com.ed.edqiu.data.preferences.DownloadPathPreferences
 import com.ed.edqiu.data.preferences.HiddenHistoryPreferences
 import com.ed.edqiu.log.EdqiuLog
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 
 /** 智能合集（阶段4 S4，设计文档 §3.6）：纯查询定义，不落表。 */
 enum class SmartCollection(val label: String) {
@@ -43,6 +46,68 @@ const val SMART_HIGH_RESOLUTION_PIXELS = 1920L * 1080L
 
 /** 大文件智能合集阈值：≥ 50 MB。 */
 const val SMART_LARGE_FILE_BYTES = 50L * 1024 * 1024
+
+/** 查重分组类型（S6 两层标注）：完全相同 = SHA-256 相等；视觉相似 = pHash 汉明距离 ≤4。 */
+enum class DuplicateKind(val label: String) {
+    EXACT("完全相同"),
+    SIMILAR("视觉相似")
+}
+
+/** 查重分组结果（S6）：同组内互为重复；只做标注，绝不携带任何自动删除语义。 */
+data class DuplicateGroup(
+    val kind: DuplicateKind,
+    val items: List<DownloadHistoryEntity>
+)
+
+/**
+ * 分层查重聚合（S6，纯函数供单测；设计文档 §5）：
+ * ① 完全相同层：sha256 非空且相等 → EXACT 组（内容级真相，最优先标注）；
+ * ② 视觉相似层：pHash 汉明距离 ≤ [com.ed.edqiu.service.PhashService.HAMMING_THRESHOLD]
+ *    贪心聚组 → SIMILAR 组。已被完全相同层收录的条目不再参与相似层聚组
+ *    （组间互斥保证每组解释唯一，避免「既完全相同又视觉相似」双重归属）。
+ * 相似层阈值沿用 PhashService 保守值 4（pHash 惯例 0-5）。
+ */
+internal fun layeredDuplicateGroups(items: List<DownloadHistoryEntity>): List<DuplicateGroup> {
+    // 第一层：SHA-256 相等 → 完全相同
+    val exactGroups = items
+        .filter { !it.sha256.isNullOrBlank() }
+        .groupBy { it.sha256!! }
+        .values
+        .filter { it.size >= 2 }
+        .map { DuplicateGroup(DuplicateKind.EXACT, it.sortedByDescending { e -> e.completedAt }) }
+    val exactIds = exactGroups.flatMap { g -> g.items.map { it.id } }.toSet()
+
+    // 第二层：pHash 汉明距离 ≤4 → 视觉相似（未进完全相同层的条目）。
+    // 哨兵语义：Entity 契约仅定义 NULL=未计算（DownloadHistoryEntity.kt:39），0L 语义未定义——
+    // 此处刻意把 0L 一并按未计算处理（防御性哨兵：真实照片无全 0 DCT 哈希，
+    // 防未来写入路径回归写 0 造成全库误聚）。
+    val withHash = items.filter { it.phash != null && it.phash != 0L && it.id !in exactIds }
+    val used = mutableSetOf<String>()
+    val similarGroups = mutableListOf<DuplicateGroup>()
+    for (i in withHash.indices) {
+        val a = withHash[i]
+        if (a.id in used) continue
+        val group = mutableListOf(a)
+        for (j in i + 1 until withHash.size) {
+            val b = withHash[j]
+            if (b.id in used) continue
+            if (com.ed.edqiu.service.PhashService.hamming(a.phash!!, b.phash!!) <=
+                com.ed.edqiu.service.PhashService.HAMMING_THRESHOLD
+            ) {
+                group += b
+            }
+        }
+        if (group.size >= 2) {
+            group.forEach { used += it.id }
+            similarGroups += DuplicateGroup(
+                DuplicateKind.SIMILAR,
+                group.sortedByDescending { it.completedAt }
+            )
+        }
+    }
+    // 完全相同在前（内容级证据更硬），组内按最新优先展示
+    return exactGroups + similarGroups
+}
 
 /**
  * 媒体库查询（S4 下推）：筛选+排序+搜索全部由 SQL 承担（[MediaLibRepository.observeMedia]）。
@@ -346,8 +411,8 @@ class MediaLibRepository(context: Context) {
         when (query.smart) {
             SmartCollection.RECENT ->
                 return historyDao.observeRecentDownloads(50)
-            // 重复媒体（占位）：真查重 S6 接入后生效，当前仅返回 pHash 候选，
-            // 分组复用 HistoryViewModel.duplicateGroups 内存逻辑，绝不自动删除任何文件
+            // 重复媒体（S6 已接入）：查重 Sheet 直读 observeDuplicateGroups 分层聚合，
+            // 本视图仅作兜底返回 pHash 候选，绝不自动删除任何文件
             SmartCollection.DUPLICATES ->
                 return historyDao.observePhashCandidates()
             else -> {}
@@ -394,6 +459,77 @@ class MediaLibRepository(context: Context) {
                     query.fromTime, query.toTime, query.search
                 )
         }
+    }
+
+    // ══ S6 查重聚合（两层标注，绝不自动删除）══
+
+    /**
+     * 查重结果流（全库聚合）：SHA-256 完全相同层 + pHash 视觉相似层（[layeredDuplicateGroups]）。
+     * 聚组 O(n²) 在 Default 线程算（对齐 HistoryViewModel 旧 duplicateGroups 的线程纪律）。
+     */
+    fun observeDuplicateGroups(): Flow<List<DuplicateGroup>> =
+        historyDao.getAllHistory()
+            .map { items ->
+                if (items.isEmpty()) emptyList()
+                else layeredDuplicateGroups(items)
+            }
+            .flowOn(Dispatchers.Default)
+    // ══ S7 文件缺失 ══
+
+    /** 缺失条目清单（「文件缺失」面板数据源；标记由 DirectoryScanner 扫描核验写入）。 */
+    fun observeMissingMedia(): Flow<List<DownloadHistoryEntity>> =
+        historyDao.observeMissingMedia()
+
+    /**
+     * 重新定位（S7）：用户经 SAF 文件选择器选定已迁移的媒体文件 → 内容流式拷贝回
+     * 下载目录（保留原文件名，重名追加序号）→ [DownloadHistoryDao.updateMediaFile]
+     * 更新路径/大小 → 清 fileMissing。只写用户显式选定的文件，绝不触碰其他数据。
+     *
+     * @return true = 重定位成功（路径已更新、标记已清）
+     */
+    suspend fun relocateMissingMedia(entity: DownloadHistoryEntity, uri: android.net.Uri): Boolean {
+        val originalName = entity.filePath.substringAfterLast('/').ifBlank { entity.id }
+        val destBase = File(
+            DownloadPathPreferences(appContext).resolveDownloadDir(appContext),
+            originalName
+        )
+        // 重名追加序号（拷贝不覆盖既有文件）
+        var target = destBase
+        if (target.exists()) {
+            val base = originalName.substringBeforeLast('.')
+            val ext = originalName.substringAfterLast('.', "")
+            var n = 1
+            while (target.exists()) {
+                val name = if (ext.isBlank()) "$base ($n)" else "$base ($n).$ext"
+                target = File(target.parentFile, name)
+                n++
+            }
+        }
+        val copied = runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            } ?: return false
+            true
+        }.getOrDefault(false)
+        if (!copied || !target.exists()) {
+            EdqiuLog.w("MediaRelocate", "重定位拷贝失败: ${target.name}")
+            target.delete()
+            return false
+        }
+        val rows = historyDao.updateMediaFile(
+            oldPath = entity.filePath,
+            newPath = target.absolutePath,
+            fileSize = target.length(),
+            quality = entity.quality
+        )
+        if (rows == 0) {
+            // 行已不存在（期间被删）：文件已落盘走扫描入库兜底，不算失败
+            EdqiuLog.i("MediaRelocate", "重定位时原行已删除，交扫描重建: ${target.name}")
+            return true
+        }
+        historyDao.setFileMissing(entity.id, false)
+        EdqiuLog.i("MediaRelocate", "已重定位: ${target.name}")
+        return true
     }
 
     // ══ S5 回收站 ══

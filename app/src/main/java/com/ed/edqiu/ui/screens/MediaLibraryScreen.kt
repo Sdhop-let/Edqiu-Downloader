@@ -278,6 +278,22 @@ fun MediaLibraryScreen(
     val selectedIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
 
+    // ── S7 重定位（SAF 文件选择器）与「文件缺失」面板 ──
+    var showMissing by remember { mutableStateOf(false) }
+    var relocateTarget by remember { mutableStateOf<DownloadHistoryEntity?>(null) }
+    val relocatePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val target = relocateTarget
+        relocateTarget = null
+        if (uri != null && target != null) mediaLibVm.relocateMissing(target, uri)
+    }
+    val launchRelocate: (DownloadHistoryEntity) -> Unit = { entity ->
+        relocateTarget = entity
+        runCatching { relocatePicker.launch(arrayOf("image/*", "video/*")) }
+            .onFailure { syncMessage = "无法打开文件选择器" }
+    }
+
     fun exitSelection() {
         selectionMode = false
         selectedIds.clear()
@@ -465,11 +481,12 @@ fun MediaLibraryScreen(
     // 客户端内存过滤链退役；收藏 chip 同步下推（WHERE isFavorite=1）
     val items = mediaItems
 
-    // P1-4① 重复检测（2026-09-15 批次3）：pHash 汉明距离 ≤4 聚组
-    // 2026-10 整改：O(n²) 计算移出主线程；2026-11-07 卡顿修复：迁入 HistoryViewModel
-    //（Lazily 常驻）——旧 produceState(allItems) 每次切回本页（组合重建）都全量重算
-    val duplicateGroupsList by historyViewModel.duplicateGroupList
-        .collectAsStateWithLifecycle()
+    // P1-4① 重复检测（2026-09-15 批次3）→ 阶段4 S6 分层查重（2026-11-28）：
+    // SHA-256 完全相同 + pHash 视觉相似两层标注，聚合在 MediaLibRepository（Default 线程，
+    // Lazily 常驻跨 Tab 存活）；查重 Sheet 内用户自选保留策略，绝不自动删除
+    val duplicateGroupsList by mediaLibVm.duplicateGroups.collectAsStateWithLifecycle()
+    // S7 缺失条目（「文件缺失」面板 + 卡片重定位）
+    val missingItems by mediaLibVm.missingMedia.collectAsStateWithLifecycle()
 
     // 同作者序号：为每条媒体分配它在作者内的递增序号；作者总数 ≥2 时显示徽章（区分重复视频）
     val authorSeq: Map<String, Int> = remember(items) {
@@ -642,6 +659,9 @@ fun MediaLibraryScreen(
                 onSearchQueryChange = { searchQuery = it },
                 duplicateCount = duplicateGroupsList.size,
                 onOpenDuplicates = { showDuplicates = true },
+                // ── 阶段4 S7：缺失条目入口（角标显示缺失数）──
+                missingCount = missingItems.size,
+                onOpenMissing = { showMissing = true },
                 // 2026-10-24 排版重排：升级入口从固定条标题行移入操作行（原位置让位给筛选胶囊）
                 upgrading = upgradingNow,
                 upgradeLabel = upgradePillText,
@@ -725,6 +745,8 @@ fun MediaLibraryScreen(
                     onSetCover = activeCollection?.let { c ->
                         { mediaLibVm.setCollectionCover(c.id, entity.id) }
                     },
+                    // 阶段4 S7：缺失条目「重新定位」（SAF 文件选择器）
+                    onRelocate = { launchRelocate(entity) },
                     onShare = {
                         runCatching {
                             val file = File(entity.filePath)
@@ -952,7 +974,7 @@ fun MediaLibraryScreen(
         )
     }
 
-    // ── 疑似重复作品 Sheet（2026-09-15 批次3：P1-4① pHash 查重）──
+    // ── 查重 Sheet（阶段4 S6：两层标注 + 预览对比 + 用户自选保留策略）──
     if (showDuplicates) {
         ModalBottomSheet(onDismissRequest = { showDuplicates = false }) {
             Column(
@@ -960,25 +982,28 @@ fun MediaLibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "疑似重复作品",
+                    text = "重复媒体",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "按感知哈希识别画面相似的视频/图片。每组自动保留画质最高的一条，其余点「移入回收站」清理（30 天内可恢复）。真查重将在后续版本接入 SHA-256 精确比对。",
+                    text = "「完全相同」= SHA-256 内容哈希一致（文件逐字节相同）；「视觉相似」= 画面指纹 pHash 汉明距离 ≤4。" +
+                        "每组先预览对比，再由你指定保留哪一条，其余条目手动点「移入回收站」（30 天内可恢复）——应用绝不自动删除。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (duplicateGroupsList.isEmpty()) {
                     Text(
-                        text = "未发现疑似重复。新下载的媒体会自动计算指纹，稍后再看。",
+                        text = "未发现重复。新下载的媒体会由后台任务自动计算内容哈希与画面指纹（电量/存储充足时），稍后再看。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 duplicateGroupsList.forEach { group ->
-                    val keep = group.maxByOrNull { it.fileSize.coerceAtLeast(0L) } ?: group.first()
+                    // 用户保留策略：未选 = 全部保留（无任何默认删除）
+                    var keepId by remember { mutableStateOf<String?>(null) }
+                    val largest = group.items.maxByOrNull { it.fileSize.coerceAtLeast(0L) }
                     GlassSurface(
                         tier = GlassTier.L1,
                         shape = RoundedCornerShape(16.dp),
@@ -986,21 +1011,43 @@ fun MediaLibraryScreen(
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "${keep.uploader.ifBlank { "未知作者" }} · ${group.size} 条画面相似",
+                                text = "${group.kind.label} · ${group.items.size} 条",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            Text(
-                                text = "保留：${keep.title.take(28)} · ${formatFileSize(keep.fileSize)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            group.filter { it.id != keep.id }.forEach { dup ->
+                            // 预览对比：组内成员缩略图并排（64dp 方块，与卡片封面同源）
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                group.items.forEach { member ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.size(64.dp)
+                                    ) {
+                                        ThumbnailWithFallback(
+                                            thumbnailUrl = member.thumbnail,
+                                            videoFilePath = member.filePath,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop,
+                                            preferLocalFrame = member.thumbnail.isBlank()
+                                        )
+                                    }
+                                }
+                            }
+                            largest?.let {
+                                Text(
+                                    text = "建议保留（最大文件）：${it.title.take(24)} · ${formatFileSize(it.fileSize)}。默认全部保留，删除只由你逐条点按。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            group.items.forEach { member ->
+                                val isKeep = keepId == member.id
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = dup.title.take(30).ifBlank { dup.filePath.substringAfterLast('/') },
+                                            text = member.title.take(30).ifBlank {
+                                                member.filePath.substringAfterLast('/')
+                                            },
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface,
@@ -1008,21 +1055,47 @@ fun MediaLibraryScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${formatFileSize(dup.fileSize)} · ${dup.quality}",
+                                            text = "${formatFileSize(member.fileSize)} · ${member.quality}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     TextButton(onClick = {
-                                        // 阶段4 S5 红线：删除一律走回收站（不直删文件）
-                                        mediaLibVm.moveToTrash(listOf(dup))
-                                    }) { Text("移入回收站", color = MaterialTheme.colorScheme.error) }
+                                        keepId = if (isKeep) null else member.id
+                                    }) {
+                                        Text(
+                                            if (isKeep) "保留中" else "设为保留",
+                                            color = if (isKeep) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    // 删除永远显式逐条确认走回收站；保留中的条目不给删除钮
+                                    if (!isKeep) {
+                                        TextButton(onClick = {
+                                            // 阶段4 S5 红线：删除一律走回收站（不直删文件）
+                                            mediaLibVm.moveToTrash(listOf(member))
+                                        }) { Text("移入回收站", color = MaterialTheme.colorScheme.error) }
+                                    }
                                 }
+                            }
+                            TextButton(onClick = { keepId = null }) {
+                                Text("全部保留", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    // ── S7 文件缺失面板（查看 / 重新定位；扫描入口=刷新媒体库）──
+    if (showMissing) {
+        ModalBottomSheet(onDismissRequest = { showMissing = false }) {
+            MissingMediaPanel(
+                entries = missingItems,
+                onRelocate = launchRelocate,
+                onDismiss = { showMissing = false }
+            )
         }
     }
 }
@@ -1171,6 +1244,9 @@ private fun LibraryHeader(
     // 2026-09-15 v2 批次3：pHash 查重入口
     duplicateCount: Int,
     onOpenDuplicates: () -> Unit,
+    // ── 阶段4 S7：缺失条目入口 ──
+    missingCount: Int,
+    onOpenMissing: () -> Unit,
     // ── 阶段4 S3/S4/S5：合集/标签/回收站/多选 ──
     browsingLabel: String?,
     onExitBrowsing: () -> Unit,
@@ -1382,6 +1458,12 @@ private fun LibraryHeader(
                 )
                 Spacer(Modifier.width(8.dp))
                 HeaderManagePill(
+                    icon = { Icon(Icons.Outlined.FolderOpen, null, tint = if (missingCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp)) },
+                    label = if (missingCount > 0) "缺失 $missingCount" else "缺失",
+                    onClick = onOpenMissing
+                )
+                Spacer(Modifier.width(8.dp))
+                HeaderManagePill(
                     icon = {
                         Icon(
                             if (selectionMode) Icons.Filled.CheckCircle else Icons.Outlined.AddToPhotos,
@@ -1545,6 +1627,8 @@ private fun GridMediaCard(
     onManageTags: () -> Unit = {},
     onRemoveFromCollection: (() -> Unit)? = null,
     onSetCover: (() -> Unit)? = null,
+    // ── 阶段4 S7：文件缺失条目「重新定位」（SAF 文件选择器）──
+    onRelocate: () -> Unit = {},
     // 播放返回定位的落点来源
     onCoverBounds: ((Rect) -> Unit)? = null,
     // 容器变形退场：true 时信息行隐藏（播放层正缩小飞向本卡片）
@@ -1666,6 +1750,22 @@ private fun GridMediaCard(
                             .size(18.dp)
                     )
                 }
+                // 阶段4 S7：文件缺失角标（左下角；与时长胶囊同款样式）
+                if (entity.fileMissing && !selectionMode) {
+                    Surface(
+                        color = Color(0xFFE11D48).copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                    ) {
+                        Text(
+                            text = "文件缺失",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
                 // 时长胶囊（视频，右下角）
                 if (entity.mediaType == MediaType.VIDEO && entity.duration > 0) {
                     Surface(
@@ -1729,6 +1829,15 @@ private fun GridMediaCard(
                                 text = { Text("设为合集封面") },
                                 leadingIcon = { Icon(Icons.Outlined.Image, null) },
                                 onClick = { showMenu = false; onSetCover() }
+                            )
+                        }
+                        // ── 阶段4 S7：文件缺失条目提供「重新定位」（SAF 选定新位置，
+                        // 内容拷回下载目录并清标记，不静默清行）──
+                        if (entity.fileMissing) {
+                            DropdownMenuItem(
+                                text = { Text("重新定位") },
+                                leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) },
+                                onClick = { showMenu = false; onRelocate() }
                             )
                         }
                         DropdownMenuItem(
@@ -1859,4 +1968,75 @@ private fun formatFileSize(bytes: Long): String {
     val mb = bytes / 1024f / 1024f
     return if (mb >= 1024f) String.format(Locale.getDefault(), "%.1f GB", mb / 1024f)
     else String.format(Locale.getDefault(), "%.1f MB", mb)
+}
+
+/**
+ * 文件缺失面板（阶段4 S7）：缺失条目清单 + 逐条「重新定位」。
+ * 标记由 DirectoryScanner 扫描核验写入（刷新媒体库/自动扫描/周期扫描都是批量入口）；
+ * 重定位走 SAF 文件选择器，选定文件内容拷回下载目录并清标记——绝不静默清行。
+ */
+@Composable
+private fun MissingMediaPanel(
+    entries: List<DownloadHistoryEntity>,
+    onRelocate: (DownloadHistoryEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "文件缺失",
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Black,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "以下 ${entries.size} 条记录的文件不在原位置（被移动/删除，或存储卷未挂载）。记录已保留、收藏与合集不受影响：点「重新定位」选定现位置的文件即可恢复；也可在文件管理器中把文件放回原路径后刷新媒体库。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (entries.isEmpty()) {
+            Text(
+                text = "没有缺失条目。文件被外部移动后，刷新媒体库即可在此看到。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        entries.forEach { entity ->
+            GlassSurface(
+                tier = GlassTier.L1,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = entity.title.take(32).ifBlank {
+                                entity.filePath.substringAfterLast('/')
+                            },
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${formatFileSize(entity.fileSize)} · ${entity.quality}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { onRelocate(entity) }) {
+                        Text("重新定位", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+        TextButton(onClick = onDismiss) { Text("关闭") }
+    }
 }

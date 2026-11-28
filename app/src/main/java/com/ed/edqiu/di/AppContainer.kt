@@ -165,5 +165,8 @@ class AppContainer(context: Context) {
         com.ed.edqiu.service.SubscriptionManager.start(context.applicationContext, globalIoScope)
         // 阶段4 S5（2026-11-28）：媒体回收站 30 天清理周期 Worker（KEEP 幂等，每日一跑）
         com.ed.edqiu.background.TrashCleanupWorker.ensureScheduled(context.applicationContext)
+        // 阶段4 S6（2026-11-28）：SHA-256/pHash 内容指纹补算周期 Worker
+        //（12h，KEEP 幂等，电量/存储不低约束；每轮 ≤20 条，流式不整载）
+        com.ed.edqiu.background.HashComputeWorker.ensureScheduled(context.applicationContext)
     }
 }
