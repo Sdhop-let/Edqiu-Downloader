@@ -50,8 +50,10 @@ android {
         // 2026-11-29 E-0.1.3：任务书全面升级落地（阶段 0-8）——DB v18 媒体域（收藏/合集/标签/
         // 查重/回收站）、统一下载编排 + 诊断中心、播放器（队列/进度持久化/PiP/手势）、
         // AES-256-GCM 加密备份、R8 首开（体积 -48%）、云控 minVersionCode 强制更新 + bearer 加密
-        versionCode = 103
-        versionName = "E-0.1.3"
+        // 2026-11-29 E-0.1.4：云控策略面板 cloud_config.json（forceUpdate 开关/门槛/文案 + flags）
+        // + 云控触达修复（gh-proxy 镜像回退，无代理用户可达）+ 强更文案动态化
+        versionCode = 104
+        versionName = "E-0.1.4"
 
         // 2026-09-15：只保留 arm64-v8a（Android 16/17 手机端均为 arm64），APK 从 225.9MB 降至约 80MB；
         // ffmpeg/yt-dlp 功能完整保留，x86 系模拟器不再支持

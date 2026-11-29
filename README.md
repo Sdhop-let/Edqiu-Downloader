@@ -4,26 +4,24 @@
 
 Android 原生（Jetpack Compose）。无广告、无账号、无埋点——数据只存在你自己的手机和网盘里。
 
-[**下载 E-0.1.3**](../../releases/latest)　·　[更新日志](docs/CHANGELOG.md)　·　[架构](docs/ARCHITECTURE.md)　·　[发版流程](docs/release-automation.md)
+[**下载 E-0.1.4**](../../releases/latest)　·　[更新日志](docs/CHANGELOG.md)　·　[架构](docs/ARCHITECTURE.md)　·　[发版流程](docs/release-automation.md)
 
 [![CI](https://img.shields.io/badge/CI-test_+_lint_门禁-2EA043)](.github/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/发版-推送_tag_自动构建-2EA043)](.github/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-F0B429)](LICENSE)
 
-> **E-0.1.3**（versionCode 103，2026-11-29）· Android 13+（API 33）· arm64-v8a · **62 MB**（R8 后，较上版 -48%）
+> **E-0.1.4**（versionCode 104，2026-11-29）· Android 13+（API 33）· arm64-v8a · **62 MB**（R8 后）
 > 曾用名：XInvox / EsQp / TwitterDownloader（已合并为 Edqiu）；现用正式签名（v1.9.11 起更换），升级路径见[下表](#安装)
 
 ---
 
-## E-0.1.3 亮点
+## E-0.1.4 亮点
 
-- **媒体库 2.0**——收藏 / 合集 / 标签 / 智能合集 / 批量操作；删除进回收站（30 天可恢复，绝不静默清除）；SHA-256 + 感知哈希双层查重（完全相同 / 视觉相似可解释标注，保留哪张由你选）；文件被外部清理不再丢条目，标记后可重新定位。
-- **播放器升级**——播放队列（连播开关 / 来源循环 / 拖动管理）、进度跨会话记忆、双击快进退 / 长按 2x / 滑动 seek / 亮度音量手势（误触保护默认关）、画中画、倍速 0.5–3x、字幕。
-- **加密备份**——AES-256-GCM + PBKDF2 加密导出，六步恢复向导（恢复前自动备份现库，失败不半更新）；现有 WebDAV 同步行为不变。
-- **体积减半**——R8 首开：119.88 → 62.44 MB，DEX 62.9 → 7.2 MB；发布门禁清单 + CI test/lint 门禁常驻。
-- **强制更新**——服务端 `minVersionCode` 云控门槛 + 全屏拦截升级；云控敏感字段加密下发。
+- **云控策略面板**——新建 `cloud_config.json`：强制更新开关 / 门槛 / 文案 + 自定义 `flags`，全部在 GitHub 上改文件热更新，无需发版；一旦被客户端拉取即强更权威。
+- **云控触达修复**——清单与云控配置拉取统一「直连/代理 → gh-proxy 镜像」双通道，无代理用户从此也能收到公告与强更门槛。
+- **强更文案动态化**——拦截框版本号不再硬编码，标题/正文支持云端自定义。
 
-完整说明：[RELEASE_NOTES-E-0.1.3.md](docs/RELEASE_NOTES-E-0.1.3.md)
+完整说明：[RELEASE_NOTES-E-0.1.4.md](docs/RELEASE_NOTES-E-0.1.4.md)
 
 ---
 
@@ -76,10 +74,13 @@ JAVA_HOME="<JDK21>" ./gradlew :app:assembleRelease   # 需自备 keystore.proper
 - 发版（维护者）：推 `v*` tag → Actions 自动构建发布，说明取 `docs/` 下最新 `RELEASE_NOTES-*.md`；
   九项门禁清单见 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)。
 
-**云控清单**：根目录 `x_api_manifest.json` 是远程接口清单（客户端每 7 天静默拉取 + 失联按需即时拉取），
-承载 X 检测通道 `queryId` / `bearer`（已加密下发）、`fxHosts`、`bskyEndpoint`、`webdavPresets`、
-`announcements`（定向公告）、`minVersionCode`（强制更新门槛）。改此文件等于热更新全部客户端；
-全部字段带形状白名单校验，垃圾值不落盘。
+**云控体系**（改文件 = 热更新全部客户端，无需发版；全部字段带形状白名单校验，垃圾值不落盘）：
+根目录 `x_api_manifest.json` 是远程接口清单（每 7 天静默拉取 + 失联按需即时拉取），承载 X 检测通道
+`queryId` / `bearer`（已加密下发）、`fxHosts`、`bskyEndpoint`、`webdavPresets`、`announcements`（定向公告）；
+根目录 `cloud_config.json` 是作者策略面板（E-0.1.4 起消费），承载强制更新开关/门槛/文案 `forceUpdate`
+与自定义开关 `flags`——强更策略以本文件为权威（`enabled=false` 即云控关闭强更）。
+拉取通道：直连/代理 → gh-proxy 镜像自动回退，无代理用户同样可达。操作手册与生效矩阵见
+[docs/CLOUD_CONTROL.md](docs/CLOUD_CONTROL.md)。
 
 ---
 
@@ -112,7 +113,8 @@ Cookie、网盘凭证经 AndroidKeyStore + AES/GCM 加密存储，并排除出�
 | 文档 | 说明 |
 |---|---|
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | **全部版本历史**（v1.3.0 起） |
-| [docs/RELEASE_NOTES-E-0.1.3.md](docs/RELEASE_NOTES-E-0.1.3.md) | 当前版本完整说明 |
+| [docs/RELEASE_NOTES-E-0.1.4.md](docs/RELEASE_NOTES-E-0.1.4.md) | 当前版本完整说明 |
+| [docs/CLOUD_CONTROL.md](docs/CLOUD_CONTROL.md) | 云控配置指南（作者手册：强更开关 / 公告 / 排查结论） |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构：技术栈、模块划分、主要链路 |
 | [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) | 发版九项门禁清单（维护者） |
 | [docs/WEBDAV-SYNC.md](docs/WEBDAV-SYNC.md) | WebDAV 同步说明 |
