@@ -73,6 +73,23 @@ object CloudGateSupport {
     fun shouldForceUpdate(minVersionCode: Int, currentVersionCode: Int): Boolean =
         minVersionCode > 0 && currentVersionCode < minVersionCode
 
+    /**
+     * 强更门槛合并（纯函数，可单测；2026-11-29 cloud_config.json 引入）：
+     * - cloud_config.json 已成功落盘 → 以其 forceUpdate 为权威（enabled=false → 0 = 关闭，
+     *   作者云控关强更；enabled=true → 门槛值，0 同样 = 关闭）；
+     * - 从未落盘 → 回退旧清单 minVersionCode（E-0.1.3 存量客户端行为不变）。
+     */
+    fun effectiveForceMinVersionCode(
+        cloudFetched: Boolean,
+        cloudEnabled: Boolean,
+        cloudMinVersionCode: Int,
+        legacyMinVersionCode: Int,
+    ): Int = when {
+        !cloudFetched -> legacyMinVersionCode
+        !cloudEnabled -> 0
+        else -> cloudMinVersionCode
+    }
+
     // ---------------- AES-GCM 内核（与 BackupCrypto 同款参数风格） ----------------
 
     private fun aesGcmEncrypt(plain: ByteArray): ByteArray {

@@ -96,6 +96,20 @@ object XApiClient {
     /** manifest 静默刷新有效期：7 天内不重复拉。 */
     private const val MANIFEST_TTL_MS = 7L * 24 * 3600 * 1000
 
+    /**
+     * 云控配置文件（2026-11-29 新建，仓库 main 分支根目录）：作者云端策略面板——
+     * 强制更新开关/门槛/文案（forceUpdate）+ 自定义功能开关（flags）。
+     * 与 x_api_manifest.json 职责分离：本文件 = 产品策略（作者在 GitHub 上布置云控内容），
+     * 旧清单 = X API 接口细节；两者独立拉取、独立校验、互不影响（任一失败/校验不过不连带）。
+     * 生效语义：本文件一旦成功落盘（cloudConfigAt > 0），强制更新策略以本文件为权威，
+     * 旧清单 minVersionCode 退化为「从未拉到过云控配置」客户端的回退值。
+     */
+    private const val CLOUD_CONFIG_URL =
+        "https://raw.githubusercontent.com/Sdhop-let/Edqiu-Downloader/main/cloud_config.json"
+
+    /** gh-proxy 镜像前缀：raw.githubusercontent.com 直连被墙时的无代理通道（AppUpdateService 同款，已真机验证）。 */
+    private const val GHPROXY_PREFIX = "https://gh-proxy.com/"
+
     private const val UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
@@ -384,13 +398,10 @@ object XApiClient {
 
     // ==================== manifest 静默轮换 ====================
 
-    /**
-     * 拉取远程 manifest 热更新 queryId/bearer/FX 主机/Bluesky 端点并落 SharedPreferences。
-     * @return true = 配置已更新（调用方可重试原查询）。
-     */
-    fun refreshManifest(proxyUrl: String?): Boolean = runCatching {
+    /** OkHttp 单次 GET（2xx 返回正文，否则抛错由调用方回落镜像）。 */
+    private fun fetchViaOkhttp(url: String, proxyUrl: String?): String {
         val request = Request.Builder()
-            .url(MANIFEST_URL)
+            .url(url)
             .header("User-Agent", UA)
             .build()
         val client = baseClient.newBuilder()
@@ -399,103 +410,169 @@ object XApiClient {
             .apply { proxyUrl?.let { u -> proxy(toJavaProxy(u)) } }
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return false
-            val json = JSONObject(response.body?.string().orEmpty())
-            val ids = json.optJSONObject("queryIds") ?: return false
-            val userByScreenName = ids.optString("userByScreenName").ifBlank { return false }
-            val userTweets = ids.optString("userTweets").ifBlank { return false }
-            // 2026-11-07 审计修复：格式白名单校验——旧实现只查非空，垃圾值会覆盖内置
-            // 可用默认值且刷新 7 天 TTL（公开仓库被篡改时全体客户端静默失效最长 7 天）
-            val qidShape = Regex("^[A-Za-z0-9_-]{10,}$")
-            if (!qidShape.matches(userByScreenName) || !qidShape.matches(userTweets)) {
-                Log.w(TAG, "manifest 校验失败（queryId 形状异常），放弃写入：$userByScreenName / $userTweets")
-                return false
-            }
-            // E-0.1.3 云控加密：enc1: 前缀值先解密为明文（失败/空白回落 DEFAULT_BEARER），
-            // 旧明文值兼容；解密后的明文再过形状校验（enc1 密文含冒号/base64 不匹配 bearer 形状）
-            val bearer = CloudGateSupport.resolveBearer(json.optString("bearer"), DEFAULT_BEARER)
-            if (bearer != DEFAULT_BEARER && !Regex("^[A-Za-z0-9%_-]{30,}$").matches(bearer)) {
-                Log.w(TAG, "manifest 校验失败（bearer 形状异常），放弃写入")
-                return false
-            }
-            prefs().edit()
-                .putString("bearer", bearer)
-                .putString("qid_userByScreenName", userByScreenName)
-                .putString("qid_userTweets", userTweets)
-                .putLong("manifestAt", System.currentTimeMillis())
-                .apply()
-            // 2026-11-21 云控扩展：FX 主机列表 + Bluesky 端点（可选字段——清单缺省或
-            // 校验不过时保留原值，绝不清空回默认，防误伤已切换的实例）
-            // 2026-11-28 P1-3 加固：主机额外受域后缀白名单约束（内置基准 +
-            // 清单 allowedHostSuffixes 云控扩展），白名单外主机整体拒绝（保留原值）
-            val cloudSuffixes = validAllowedHostSuffixes(json.optJSONArray("allowedHostSuffixes"))
-            validFxHosts(
-                json.optJSONArray("fxHosts"),
-                DEFAULT_ALLOWED_FX_SUFFIXES + cloudSuffixes.orEmpty()
-            )?.let { hosts ->
-                prefs().edit().putString("fxHosts", hosts.joinToString("\n")).apply()
-            }
-            validBskyEndpoint(
-                json.optString("bskyEndpoint"),
-                DEFAULT_ALLOWED_BSKY_SUFFIXES + cloudSuffixes.orEmpty()
-            )?.let { endpoint ->
-                prefs().edit().putString("bskyEndpoint", endpoint).apply()
-            }
-            // 2026-11-28 云控扩展：Bluesky 媒体直下主机替换列表（可选字段——缺省或校验
-            // 不过保留原值；空数组合法 = 显式清空替换行为回直用返回 URL）
-            validBskyMediaHosts(
-                json.optJSONArray("bskyMediaHosts"),
-                DEFAULT_ALLOWED_BSKY_MEDIA_SUFFIXES + cloudSuffixes.orEmpty()
-            )?.let { hosts ->
-                prefs().edit().putString("bskyMediaHosts", hosts.joinToString("\n")).apply()
-            }
-            // 2026-11-28 云控扩展：引擎 pinned 哈希（version → sha256），镜像降级下载的
-            // 哈希来源（与二进制下载通道分离），缺省或校验不过保留原值
-            validEngineHashes(json.optJSONObject("engineHashes"))?.let { map ->
-                prefs().edit().putString("engineHashes", JSONObject(map).toString()).apply()
-            }
-            // 2026-11-21 云控扩展：WebDAV 预设覆盖 + 公告（可选字段，缺省或校验不过保留原值）
-            validWebdavPresets(json.optJSONArray("webdavPresets"))?.let { overrides ->
-                val arr = org.json.JSONArray()
-                overrides.forEach { o ->
-                    val e = JSONObject().put("id", o.id)
-                    o.name?.let { e.put("name", it) }
-                    o.serverUrlTemplate?.let { e.put("serverUrlTemplate", it) }
-                    o.description?.let { e.put("description", it) }
-                    arr.put(e)
-                }
-                prefs().edit().putString("webdavPresets", arr.toString()).apply()
-            }
-            validAnnouncements(json.optJSONArray("announcements"))?.let { list ->
-                prefs().edit().putString("announcements", announcementsToJson(list)).apply()
-            }
-            // E-0.1.3 强制更新云控：minVersionCode > 当前 versionCode 时启动全屏更新拦截
-            // （清单缺省该字段 → optInt=0 → 落 0 = 不强制；形状兜底 0..999_999）
-            json.optInt("minVersionCode", 0).takeIf { it in 0..999_999 }?.let { minV ->
-                prefs().edit().putInt("forceMinVersionCode", minV).apply()
-            }
-            Log.i(TAG, "manifest 已热更新：$userByScreenName / $userTweets")
-            true
+            if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+            return response.body?.string().orEmpty()
         }
+    }
+
+    /**
+     * 云控双通道拉取（2026-11-29 触达修复）：① 直连 / 用户代理；② gh-proxy 镜像前缀
+     * （无代理国内可达，AppUpdateService 同款已验证）。镜像响应同样过调用方全部形状校验，
+     * 篡改/垃圾值不落盘。此前 manifest 只走代理通道，无代理用户收不到公告/强更门槛。
+     * @return 正文；两通道均失败 null（调用方按"未更新"处理，保留原值）。
+     */
+    private fun fetchRawWithMirror(url: String, proxyUrl: String?): String? {
+        try {
+            return fetchViaOkhttp(url, proxyUrl)
+        } catch (e: Exception) {
+            Log.w(TAG, "云控主通道失败，回落镜像：${e.message}")
+        }
+        return try {
+            fetchViaOkhttp(GHPROXY_PREFIX + url, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "云控镜像通道失败：${e.message}")
+            null
+        }
+    }
+
+    /**
+     * 拉取远程 manifest 热更新 queryId/bearer/FX 主机/Bluesky 端点并落 SharedPreferences。
+     * 2026-11-29：拉取改走 [fetchRawWithMirror] 双通道（无代理用户也可触达）。
+     * @return true = 配置已更新（调用方可重试原查询）。
+     */
+    fun refreshManifest(proxyUrl: String?): Boolean = runCatching {
+        val json = JSONObject(fetchRawWithMirror(MANIFEST_URL, proxyUrl) ?: return false)
+        val ids = json.optJSONObject("queryIds") ?: return false
+        val userByScreenName = ids.optString("userByScreenName").ifBlank { return false }
+        val userTweets = ids.optString("userTweets").ifBlank { return false }
+        // 2026-11-07 审计修复：格式白名单校验——旧实现只查非空，垃圾值会覆盖内置
+        // 可用默认值且刷新 7 天 TTL（公开仓库被篡改时全体客户端静默失效最长 7 天）
+        val qidShape = Regex("^[A-Za-z0-9_-]{10,}$")
+        if (!qidShape.matches(userByScreenName) || !qidShape.matches(userTweets)) {
+            Log.w(TAG, "manifest 校验失败（queryId 形状异常），放弃写入：$userByScreenName / $userTweets")
+            return false
+        }
+        // E-0.1.3 云控加密：enc1: 前缀值先解密为明文（失败/空白回落 DEFAULT_BEARER），
+        // 旧明文值兼容；解密后的明文再过形状校验（enc1 密文含冒号/base64 不匹配 bearer 形状）
+        val bearer = CloudGateSupport.resolveBearer(json.optString("bearer"), DEFAULT_BEARER)
+        if (bearer != DEFAULT_BEARER && !Regex("^[A-Za-z0-9%_-]{30,}$").matches(bearer)) {
+            Log.w(TAG, "manifest 校验失败（bearer 形状异常），放弃写入")
+            return false
+        }
+        prefs().edit()
+            .putString("bearer", bearer)
+            .putString("qid_userByScreenName", userByScreenName)
+            .putString("qid_userTweets", userTweets)
+            .putLong("manifestAt", System.currentTimeMillis())
+            .apply()
+        // 2026-11-21 云控扩展：FX 主机列表 + Bluesky 端点（可选字段——清单缺省或
+        // 校验不过时保留原值，绝不清空回默认，防误伤已切换的实例）
+        // 2026-11-28 P1-3 加固：主机额外受域后缀白名单约束（内置基准 +
+        // 清单 allowedHostSuffixes 云控扩展），白名单外主机整体拒绝（保留原值）
+        val cloudSuffixes = validAllowedHostSuffixes(json.optJSONArray("allowedHostSuffixes"))
+        validFxHosts(
+            json.optJSONArray("fxHosts"),
+            DEFAULT_ALLOWED_FX_SUFFIXES + cloudSuffixes.orEmpty()
+        )?.let { hosts ->
+            prefs().edit().putString("fxHosts", hosts.joinToString("\n")).apply()
+        }
+        validBskyEndpoint(
+            json.optString("bskyEndpoint"),
+            DEFAULT_ALLOWED_BSKY_SUFFIXES + cloudSuffixes.orEmpty()
+        )?.let { endpoint ->
+            prefs().edit().putString("bskyEndpoint", endpoint).apply()
+        }
+        // 2026-11-28 云控扩展：Bluesky 媒体直下主机替换列表（可选字段——缺省或校验
+        // 不过保留原值；空数组合法 = 显式清空替换行为回直用返回 URL）
+        validBskyMediaHosts(
+            json.optJSONArray("bskyMediaHosts"),
+            DEFAULT_ALLOWED_BSKY_MEDIA_SUFFIXES + cloudSuffixes.orEmpty()
+        )?.let { hosts ->
+            prefs().edit().putString("bskyMediaHosts", hosts.joinToString("\n")).apply()
+        }
+        // 2026-11-28 云控扩展：引擎 pinned 哈希（version → sha256），镜像降级下载的
+        // 哈希来源（与二进制下载通道分离），缺省或校验不过保留原值
+        validEngineHashes(json.optJSONObject("engineHashes"))?.let { map ->
+            prefs().edit().putString("engineHashes", JSONObject(map).toString()).apply()
+        }
+        // 2026-11-21 云控扩展：WebDAV 预设覆盖 + 公告（可选字段，缺省或校验不过保留原值）
+        validWebdavPresets(json.optJSONArray("webdavPresets"))?.let { overrides ->
+            val arr = org.json.JSONArray()
+            overrides.forEach { o ->
+                val e = JSONObject().put("id", o.id)
+                o.name?.let { e.put("name", it) }
+                o.serverUrlTemplate?.let { e.put("serverUrlTemplate", it) }
+                o.description?.let { e.put("description", it) }
+                arr.put(e)
+            }
+            prefs().edit().putString("webdavPresets", arr.toString()).apply()
+        }
+        validAnnouncements(json.optJSONArray("announcements"))?.let { list ->
+            prefs().edit().putString("announcements", announcementsToJson(list)).apply()
+        }
+        // E-0.1.3 强制更新云控：minVersionCode > 当前 versionCode 时启动全屏更新拦截
+        // （清单缺省该字段 → optInt=0 → 落 0 = 不强制；形状兜底 0..999_999）
+        // 2026-11-29：E-0.1.4 起强更策略以 cloud_config.json 为权威，本字段退化为回退值
+        json.optInt("minVersionCode", 0).takeIf { it in 0..999_999 }?.let { minV ->
+            prefs().edit().putInt("forceMinVersionCode", minV).apply()
+        }
+        Log.i(TAG, "manifest 已热更新：$userByScreenName / $userTweets")
+        true
     }.getOrElse {
         Log.w(TAG, "manifest 拉取失败：${it.message}")
         false
     }
 
     /**
-     * 代理开启时的机会性静默升级：manifest 超过 TTL 才拉，失败静默（不弹窗）。
-     * 由订阅轮询每轮开头调用一次——用户无感完成 queryId 保鲜；
+     * 拉取云控配置文件（cloud_config.json，2026-11-29 新建）：作者云端策略面板——
+     * 强制更新开关/门槛/文案（forceUpdate）+ 自定义功能开关（flags）。
+     * 与 [refreshManifest] 相互独立：本文件拉取/校验失败不影响 queryId 保鲜，反之亦然；
+     * 校验沿用「白名单形状 + 非法整体拒绝（保留原值）」约定，镜像通道响应同过校验。
+     * 可选字段语义：forceUpdate / flags 缺省 → 不动对应落盘值（只刷新 cloudConfigAt 时间戳）。
+     * @return true = 配置已更新。
+     */
+    fun refreshCloudConfig(proxyUrl: String?): Boolean = runCatching {
+        val json = JSONObject(fetchRawWithMirror(CLOUD_CONFIG_URL, proxyUrl) ?: return false)
+        if (json.optInt("schema", 0) != 1) {
+            Log.w(TAG, "cloud_config 校验失败（schema 非 1），放弃写入")
+            return false
+        }
+        validForceUpdate(json.optJSONObject("forceUpdate"))?.let { f ->
+            prefs().edit()
+                .putBoolean("cloudForceEnabled", f.enabled)
+                .putInt("cloudForceMinVersionCode", f.minVersionCode)
+                .putString("cloudForceTitle", f.title.orEmpty())
+                .putString("cloudForceMessage", f.message.orEmpty())
+                .apply()
+        }
+        validFlags(json.optJSONObject("flags"))?.let { flags ->
+            prefs().edit().putString("cloudFlags", JSONObject(flags).toString()).apply()
+        }
+        prefs().edit().putLong("cloudConfigAt", System.currentTimeMillis()).apply()
+        Log.i(TAG, "cloud_config 已热更新")
+        true
+    }.getOrElse {
+        Log.w(TAG, "cloud_config 拉取失败：${it.message}")
+        false
+    }
+
+    /**
+     * 机会性静默升级：manifest / cloud_config 超过 TTL 才拉，失败静默（不弹窗）。
+     * 由订阅轮询每轮开头调用一次——用户无感完成 queryId 保鲜与云控策略刷新；
      * FXTwitter 全主机失败时以下降 TTL（1h）触发，加速云端切换实例的生效。
      *
      * 2026-11-21 公告时效修正：7 天 [MANIFEST_TTL_MS] 是 queryId 保鲜的节奏，公告等不起
      * （实测：设备 12:21 装机拉过一次清单，14:26 推公告，7 天 TTL 锁死到 11-28 才能收到）。
      * 与调用方 [ttlMs] 取小：announcements 缓存为空（从未收到过公告）时 1h——新公告
      * 最迟下一轮订阅轮询触达；已有公告缓存回落 24h 天级保鲜。
+     *
+     * 2026-11-29 触达修复：①镜像回退（[fetchRawWithMirror]）落地后 proxyUrl == null
+     * 不再直接跳过——无代理用户此前收不到任何云控（公告/强更门槛形同虚设）；
+     * ②cloud_config.json 与 manifest 同节奏刷新（TTL 以两文件时间戳较大值判定）。
      */
     fun maybeQuietUpgrade(proxyUrl: String?, ttlMs: Long = MANIFEST_TTL_MS) {
-        if (proxyUrl == null) return
         val prefs = prefs()
-        val last = prefs.getLong("manifestAt", 0L)
+        val last = maxOf(prefs.getLong("manifestAt", 0L), prefs.getLong("cloudConfigAt", 0L))
         val announceTtl = if (prefs.getString("announcements", null).isNullOrBlank()) {
             60 * 60_000L // 未收到过公告：1h 加速，新公告最迟下一轮轮询触达
         } else {
@@ -503,6 +580,7 @@ object XApiClient {
         }
         if (System.currentTimeMillis() - last < minOf(ttlMs, announceTtl)) return
         refreshManifest(proxyUrl)
+        refreshCloudConfig(proxyUrl)
     }
 
     // ==================== 配置存取 ====================
@@ -528,8 +606,62 @@ object XApiClient {
     private fun bearer(): String =
         prefs().getString("bearer", null)?.ifBlank { null } ?: DEFAULT_BEARER
 
-    /** 云控强制更新门槛（versionCode，0=未启用；无 init 安全读取 0）。 */
+    /** 云控强制更新门槛（versionCode，0=未启用；无 init 安全读取 0）——旧清单回退值。 */
     fun forceUpdateMinVersionCode(): Int = runCatching { prefs().getInt("forceMinVersionCode", 0) }.getOrDefault(0)
+
+    /** 强更生效策略：门槛（0=不拦截）+ 可选自定义标题/文案（null = 用内置文案）。 */
+    data class ForceGate(val minVersionCode: Int, val title: String?, val message: String?)
+
+    /**
+     * 强制更新生效门槛（2026-11-29，[CloudGateSupport.effectiveForceMinVersionCode] 合并语义）：
+     * - cloud_config.json 已成功落盘（cloudConfigAt > 0）→ 以其 forceUpdate 为权威
+     *   （enabled=false 或门槛 0 → 0 = 关闭，作者可云控关闭强更）；
+     * - 从未落盘（E-0.1.3 存量 / 首装还没拉到）→ 回退旧清单 minVersionCode，行为与 E-0.1.3 一致。
+     * 无 init 安全读取（首装 0 = 不拦截，走正常首启流程）。
+     */
+    fun forceUpdateGate(): ForceGate = runCatching {
+        val cloudFetched = prefs().getLong("cloudConfigAt", 0L) > 0L
+        if (!cloudFetched) return ForceGate(forceUpdateMinVersionCode(), null, null)
+        val enabled = prefs().getBoolean("cloudForceEnabled", true)
+        val min = prefs().getInt("cloudForceMinVersionCode", 0)
+        val minCode = CloudGateSupport.effectiveForceMinVersionCode(
+            cloudFetched = true,
+            cloudEnabled = enabled,
+            cloudMinVersionCode = min,
+            legacyMinVersionCode = forceUpdateMinVersionCode(),
+        )
+        val title = prefs().getString("cloudForceTitle", null)?.takeIf { it.isNotBlank() }
+        val message = prefs().getString("cloudForceMessage", null)?.takeIf { it.isNotBlank() }
+        ForceGate(minCode, title, message)
+    }.getOrDefault(ForceGate(0, null, null))
+
+    // ==================== 云控 flags（作者自定义开关，2026-11-29） ====================
+
+    /** flags 落盘 JSON 安全解析（无 init 安全读取为空）。 */
+    private fun cloudFlagsSafe(): Map<String, Any> = runCatching {
+        val raw = prefs().getString("cloudFlags", null) ?: return emptyMap()
+        val o = JSONObject(raw)
+        val out = mutableMapOf<String, Any>()
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = o.opt(k) ?: continue
+            out[k] = v
+        }
+        out
+    }.getOrDefault(emptyMap())
+
+    /** 云控布尔开关（作者 flags 下发，未配置/类型不符回落 default）。 */
+    fun cloudFlagBoolean(name: String, default: Boolean): Boolean =
+        cloudFlagsSafe()[name] as? Boolean ?: default
+
+    /** 云控整数开关（作者 flags 下发，未配置/类型不符回落 default）。 */
+    fun cloudFlagInt(name: String, default: Int): Int =
+        (cloudFlagsSafe()[name] as? Number)?.toInt() ?: default
+
+    /** 云控文本开关（作者 flags 下发，未配置返回 null）。 */
+    fun cloudFlagString(name: String): String? =
+        cloudFlagsSafe()[name] as? String
 
     // ==================== 云控端点存取（2026-11-21） ====================
 
@@ -798,6 +930,68 @@ object XApiClient {
             val minApp = if (o.has("minApp")) o.optInt("minApp", -1).takeIf { it >= 0 } ?: return null else null
             val maxApp = if (o.has("maxApp")) o.optInt("maxApp", -1).takeIf { it >= 0 } ?: return null else null
             out += Announcement(id, severity, text, url, o.optBoolean("once", true), minApp, maxApp)
+        }
+        return out
+    }
+
+    /** cloud_config forceUpdate 解析结果（校验通过形态）。 */
+    data class CloudForceUpdate(
+        val enabled: Boolean,
+        val minVersionCode: Int,
+        val title: String?,
+        val message: String?,
+    )
+
+    /**
+     * forceUpdate 白名单校验（纯函数，可单测；cloud_config.json）：enabled 必填；
+     * minVersionCode 0..999_999（缺省 0 = 不强制）；title ≤40 字 / message ≤300 字可选
+     * （空白视为未提供）。任何一条非法 → 整体 null（保留原值，防部分写入状态分裂）。
+     */
+    internal fun validForceUpdate(raw: org.json.JSONObject?): CloudForceUpdate? {
+        raw ?: return null
+        if (!raw.has("enabled")) return null
+        val enabled = raw.optBoolean("enabled", false)
+        val min = raw.optInt("minVersionCode", 0)
+        if (min !in 0..999_999) return null
+        val title = if (raw.has("title")) {
+            raw.optString("title").trim().takeIf { it.length <= 40 } ?: return null
+        } else null
+        val message = if (raw.has("message")) {
+            raw.optString("message").trim().takeIf { it.length <= 300 } ?: return null
+        } else null
+        return CloudForceUpdate(enabled, min, title?.takeIf { it.isNotEmpty() }, message?.takeIf { it.isNotEmpty() })
+    }
+
+    /**
+     * flags 白名单校验（纯函数，可单测；cloud_config.json）：作者自定义开关下发通道——
+     * key 形态 `^[a-z][A-Za-z0-9_]{0,47}$`；value 仅 bool / 整数 / string(≤200 字)；
+     * 整批 ≤50 条。任何一条非法 → 整体 null（保留原值）。App 逐版本消费
+     * （cloudFlagBoolean/Int/String 安全读取），未消费的 key 仅透传不生效。
+     */
+    internal fun validFlags(raw: org.json.JSONObject?): Map<String, Any>? {
+        raw ?: return null
+        if (raw.length() > 50) return null
+        val keyShape = Regex("^[a-z][A-Za-z0-9_]{0,47}$")
+        val out = mutableMapOf<String, Any>()
+        val keys = raw.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (!keyShape.matches(k)) return null
+            when (val v = raw.opt(k)) {
+                is Boolean -> out[k] = v
+                is Number -> {
+                    if (v.toDouble() % 1.0 != 0.0) return null // 拒绝浮点，云控开关保持离散值
+                    val asLong = v.toLong()
+                    if (asLong !in Int.MIN_VALUE..Int.MAX_VALUE) return null
+                    out[k] = asLong.toInt()
+                }
+                is String -> {
+                    val s = v.trim()
+                    if (s.length > 200) return null
+                    out[k] = s
+                }
+                else -> return null
+            }
         }
         return out
     }
