@@ -13,7 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * AppDatabase v17 → v18 迁移测试（阶段 4 S1，设计文档 docs/plan/PHASE4_MEDIA_LIB_DESIGN.md §4.2）。
+ * AppDatabase v17 → v18 迁移测试（阶段 4 S1，设计文档 docs/archive/PHASE4_MEDIA_LIB_DESIGN.md §4.2）。
  *
  * 前提：app/schemas/com.ed.edqiu.data.database.AppDatabase/17.json 基线已由 S0 编译生成并锁定
  * （build.gradle.kts 已把 schemas 目录注册为 androidTest assets）。

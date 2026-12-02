@@ -85,7 +85,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
@@ -135,8 +134,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
-import kotlin.math.min
-import kotlin.math.roundToInt
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1615,39 +1612,7 @@ private fun VideoPageCoverFrame(
  * 即用户反馈的「每次滑动都是缩大后再播放」），等播放实测/backfill 写回后归准。
  * 视频面 RESIZE_MODE_ZOOM 铺框：形变期框比例≠源比例时裁切补位而非黑边，无忽大忽小。
  */
-private fun mediaFrameRatio(entity: DownloadHistoryEntity, isImage: Boolean): Float? {
-    val w = entity.mediaWidth
-    val h = entity.mediaHeight
-    if (w != null && h != null && w > 0 && h > 0) return w.toFloat() / h.toFloat()
-    return null
-}
-
-/**
- * 比例驱动的媒体框布局（批次C）：竖屏会话页把媒体层从「全屏 FIT」改为
- * 「居中媒体框」——框在页面内 fit-contained：
- * frameW = min(pageW, pageH × ratio)，frameH = frameW / ratio（Constraints.fixed）。
- * 框外露出的区域由既有的黑底 + radialGradient 氛围层兜底（背景层未动）。
- *
- * 性能红线：ratio()（Animatable.value）与 fullscreen()（State 读取）都在 measure 块内
- * 读取 —— snapshot 观察自动触发「仅重测量」，动画每帧不重组整页；禁用
- * animateDpAsState+重组方案。fullscreen=true（横屏全屏）或约束无界时透传原约束，
- * 行为与旧 fillMaxSize 完全一致（媒体框禁用）。
- */
-private fun Modifier.mediaFrame(
-    ratio: () -> Float,
-    fullscreen: () -> Boolean
-): Modifier = layout { measurable, constraints ->
-    val placeable = if (fullscreen() || !constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
-        measurable.measure(constraints)
-    } else {
-        val r = ratio().takeIf { it > 0f } ?: 16f / 9f
-        val frameW = min(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat() * r)
-        val w = frameW.roundToInt().coerceIn(0, constraints.maxWidth)
-        val h = (frameW / r).roundToInt().coerceIn(0, constraints.maxHeight)
-        measurable.measure(Constraints.fixed(w, h))
-    }
-    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
-}
+// 媒体框布局与比例逻辑已拆分至 PlayerMediaFrame.kt。
 
 // 2026-10-02 批次A：图片查看器缩放参数 —— 双指捏合上限 5x，双击切换目标 2.5x
 private const val MAX_IMAGE_SCALE = 5f

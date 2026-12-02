@@ -10,6 +10,7 @@ import com.ed.edqiu.data.preferences.CloudSyncPreferences
 import com.ed.edqiu.data.preferences.ProxyPreferences
 import com.ed.edqiu.data.preferences.SettingsRepository
 import com.ed.edqiu.data.repository.DownloadMonitor
+import com.ed.edqiu.data.repository.DownloadRepository
 import com.ed.edqiu.data.repository.DownloaderClient
 import com.ed.edqiu.data.repository.LinkHistoryRepository
 import com.ed.edqiu.data.repository.SavedLinkRepository
@@ -62,6 +63,8 @@ class AppContainer(context: Context) {
     private val metadataFetcher: MetadataFetcher = MetadataFetcher(context.applicationContext)
 
     private val downloadMonitor: DownloadMonitor = DownloadMonitor(context)
+
+    val downloadRepository: DownloadRepository = DownloadRepository(context.applicationContext)
 
     // ================= 阶段 2 步骤⑥：统一下载编排中心装配（唯一切换点） =================
     // 回滚方式：revert 步骤⑥提交（orchestrator 与引擎 Adapter 与旧链完全解耦）。
@@ -135,7 +138,7 @@ class AppContainer(context: Context) {
             // 收件箱/媒体库免二次联网同步（离线可见封面）
             appContext = context.applicationContext,
             // 2026-10-21 下载去重：媒体库已有同推文文件时跳过重复下载
-            libraryDao = AppDatabase.getInstance(context).downloadHistoryDao()
+            libraryDao = appDatabase.downloadHistoryDao()
         )
 
     val historyBackupRepository: HistoryBackupRepository =

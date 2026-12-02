@@ -134,25 +134,27 @@ fun CollapsingNavTitleBar(
                 if (onBack != null) {
                     // 圆形返回钮（L3 玻璃圆钮，与作者页/详情页返回钮同层级；
                     // 此处内联避免反向依赖页面私有组件）
-                    GlassSurface(
-                        tier = GlassTier.L3,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .pressableNoRipple { onBack() }
+                    Box(
+                        modifier = Modifier.size(48.dp).pressableNoRipple { onBack() },
+                        contentAlignment = Alignment.Center
                     ) {
-                        // 固定尺寸圆钮：内层 Box 必须 fillMaxSize 才能撑满 34dp 让图标居中
-                        // （GlassSurface 内容 Box 默认 TopStart，裸 Center Box 会钉在左上角）
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                        GlassSurface(
+                            tier = GlassTier.L3,
+                            shape = CircleShape,
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "返回",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            // 固定视觉圆钮仍为 34dp；外层 48dp 只扩大点击热区。
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "返回",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }

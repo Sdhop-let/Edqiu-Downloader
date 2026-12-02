@@ -6,7 +6,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 /**
  * 阶段 4（2026-11-28 S1 已接线）：AppDatabase v17→v18 迁移 SQL。
  *
- * 接线完成状态（docs/plan/PHASE4_MEDIA_LIB_DESIGN.md §9）：
+ * 接线完成状态（docs/archive/PHASE4_MEDIA_LIB_DESIGN.md §9）：
  * 1. AppDatabase version = 18，exportSchema = true（17.json 基线已锁定）；
  * 2. entities 数组已追加 MediaLibEntities.kt 的 6 个实体；
  * 3. download_history 实体已追加 7 列：

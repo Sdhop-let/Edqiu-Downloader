@@ -2,7 +2,6 @@ package com.ed.edqiu.ui.screens.diagnostics
 
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -369,10 +369,11 @@ private fun formatEta(etaSeconds: Long): String {
 
 @Composable
 private fun EngineCard(engine: EngineDiagnostics) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val healthColor = if (engine.available) {
-        if (isSystemInDarkTheme()) StatusDownloadedDark else StatusDownloaded
+        if (dark) StatusDownloadedDark else StatusDownloaded
     } else {
-        if (isSystemInDarkTheme()) StatusFailedDark else StatusFailed
+        if (dark) StatusFailedDark else StatusFailed
     }
     GlassSurface(tier = GlassTier.L1, shape = RoundedCornerShape(20.dp)) {
         Column(
@@ -491,7 +492,7 @@ private fun CapabilityBadge(label: String) {
 /** 阶段语义色（iOS 系统色口径，浅/深两档，与 ui/theme/Color.kt 同源）。 */
 @Composable
 fun phaseColor(phase: TaskPhase): Color {
-    val dark = isSystemInDarkTheme()
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     return when (phase) {
         TaskPhase.PENDING, TaskPhase.RETRY_WAITING ->
             if (dark) StatusPendingDark else StatusPending

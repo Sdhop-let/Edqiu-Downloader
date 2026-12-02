@@ -134,7 +134,6 @@ import com.ed.edqiu.ui.components.GlassTier
 import com.ed.edqiu.ui.components.StickySectionHeader
 import com.ed.edqiu.ui.components.rememberTitleCollapseProgress
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -157,7 +156,7 @@ private enum class LibraryScanTrigger {
 }
 
 /** 媒体库筛选 */
-private enum class LibraryFilter(val label: String) {
+enum class LibraryFilter(val label: String) {
     ALL("全部"),
     VIDEO("视频"),
     IMAGE("图片"),
@@ -1108,122 +1107,6 @@ fun MediaLibraryScreen(
  * E 徽章退役（品牌已在开屏/头像体现）。搜索条/视图行/筛选数据卡
  * 仍在列表内随内容滚走——滚动后顶上只剩一条紧凑标题行。
  */
-@Composable
-private fun MediaLibraryFixedBar(
-    allCount: Int,
-    totalBytes: Long,
-    // 2026-10-24 排版重排：筛选胶囊进固定区（title 正下方），升级移列表操作行
-    filter: LibraryFilter,
-    videoCount: Int,
-    imageCount: Int,
-    // 阶段4 v18：收藏筛选胶囊
-    favoriteCount: Int,
-    onFilterChange: (LibraryFilter) -> Unit,
-    searchActive: Boolean,
-    onSearchToggle: () -> Unit,
-    onScan: () -> Unit,
-    collapse: Float
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // 2026-11-07 对称排版：标题居中，搜索（左）/ 刷新（右）两侧 44dp 圆钮等宽；
-        // E 徽章退役（品牌已在开屏/我的页头像体现，标题行不再挤色块）
-        Row(verticalAlignment = Alignment.CenterVertically) {
-        // 搜索入口（2026-09-15 批次5）：文案/作者/文件名模糊搜索
-        LibraryHeaderIconButton(onClick = onSearchToggle, contentDescription = "搜索媒体库") {
-            Icon(
-                if (searchActive) Icons.Outlined.SearchOff else Icons.Outlined.Search,
-                contentDescription = null,
-                tint = if (searchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "媒体库",
-                // 2026-10-24 与收件箱折叠语言对齐：标题随滚动 20→17sp 收缩
-                fontSize = com.ed.edqiu.ui.components.titleCollapseSize(collapse, 20.sp, 17.sp),
-                lineHeight = 25.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-0.02).sp,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            // 数据副行：随 collapse 高度收到 0（空间真正让位，对齐收件箱副标题）
-            if (collapse < 0.98f) {
-                Text(
-                    text = "$allCount 件作品 · 共 ${formatFileSize(totalBytes)}",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .height((16 * (1f - collapse)).dp)
-                        .graphicsLayer { alpha = 1f - collapse }
-                )
-            }
-        }
-        LibraryHeaderIconButton(onClick = onScan, contentDescription = "刷新媒体库") {
-            Icon(Icons.Outlined.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
-        }
-        }
-
-        // ── 筛选胶囊行（2026-10-24 用户要求：固定在 title 正下方，滚动不离开）──
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val options = listOf(
-                Triple(LibraryFilter.ALL, "全部", allCount),
-                Triple(LibraryFilter.VIDEO, "视频", videoCount),
-                Triple(LibraryFilter.IMAGE, "图片", imageCount),
-                Triple(LibraryFilter.FAVORITES, "收藏", favoriteCount)
-            )
-            options.forEach { (value, label, count) ->
-                val selected = filter == value
-                GlassSurface(
-                    tier = if (selected) GlassTier.L2 else GlassTier.L1,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .pressableNoRipple { onFilterChange(value) }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "$count",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun LibraryHeader(
@@ -1507,9 +1390,6 @@ private fun LibraryHeader(
         }
 }
 
-/** 筛选卡四元组（2026-10-21 统计卡重设计）：筛选值 + 标签 + 数量 + 类型图标。 */
-private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-
 /** 管理操作 pill（阶段4 S3/S4/S5 管理行，样式对齐视图行 pill）。 */
 @Composable
 private fun HeaderManagePill(
@@ -1540,31 +1420,33 @@ private fun HeaderManagePill(
 }
 
 @Composable
-private fun LibraryHeaderIconButton(
+internal fun LibraryHeaderIconButton(
     onClick: () -> Unit,
     contentDescription: String,
     content: @Composable () -> Unit
 ) {
-    GlassSurface(
-        tier = GlassTier.L3,
-        shape = CircleShape,
+    Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .semantics {
                 this.contentDescription = contentDescription
                 role = Role.Button
             }
-            .pressableNoRipple { onClick() }
+            .pressableNoRipple { onClick() },
+        contentAlignment = Alignment.Center
     ) {
-        // 固定尺寸圆钮：内层 Box 必须 fillMaxSize 才能撑满 44dp 让图标居中——
-        // GlassSurface 的内容 Box 默认 TopStart 且不传最小约束（不同于 Material3
-        // Surface 的 propagateMinConstraints=true），裸 Box(contentAlignment=Center)
-        // 只包图标尺寸钉在左上角，会探出圆钮圆弧外（2026-10-20 实机 bug 修复）
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
+        GlassSurface(
+            tier = GlassTier.L3,
+            shape = CircleShape,
+            modifier = Modifier.size(44.dp)
         ) {
-            content()
+            // 固定视觉圆钮 44dp；外层 48dp 负责满足最小触控目标。
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                content()
+            }
         }
     }
 }
@@ -1897,13 +1779,19 @@ private fun GridMediaCard(
 
 @Composable
 private fun CircleIconAction(onClick: () -> Unit, danger: Boolean = false, content: @Composable () -> Unit) {
-    Surface(
-        color = if (danger) Color(0xFFE11D48).copy(alpha = 0.78f) else Color.Black.copy(alpha = 0.48f),
-        shape = CircleShape,
-        modifier = Modifier.size(30.dp).pressableNoRipple { onClick() }
+    // 48dp 为可触控区域，内部胶囊维持 30dp 视觉尺寸，避免图标显得突兀。
+    Box(
+        modifier = Modifier.size(48.dp).pressableNoRipple { onClick() },
+        contentAlignment = Alignment.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            content()
+        Surface(
+            color = if (danger) Color(0xFFE11D48).copy(alpha = 0.78f) else Color.Black.copy(alpha = 0.48f),
+            shape = CircleShape,
+            modifier = Modifier.size(30.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                content()
+            }
         }
     }
 }
@@ -1914,43 +1802,6 @@ private fun mediaAuthorOf(entity: DownloadHistoryEntity): String =
             ?: File(entity.filePath).nameWithoutExtension.substringBefore("_").ifBlank { "unknown" }
     }
 
-private fun mediaTitle(entity: DownloadHistoryEntity): String = mediaAuthorOf(entity)
-
-private fun mediaBadge(entity: DownloadHistoryEntity): String {
-    val author = entity.uploader.ifBlank { File(entity.filePath).nameWithoutExtension.substringBefore("_").ifBlank { "unknown" } }
-    return author
-}
-
-private fun mediaMeta(entity: DownloadHistoryEntity): String {
-    // 质量 · 大小（类型交给缩略图角标，标题只保留作者；时间独立成行区分发帖/下载）
-    val quality = entity.quality
-        .removePrefix("video_")
-        .removePrefix("image_")
-        .ifBlank { null }
-    return listOf(
-        quality,
-        formatFileSize(entity.fileSize)
-    ).filterNotNull().joinToString(" · ")
-}
-
-/**
- * 时间行文本（2026-09-15 与下载时间明确区分）：
- * - 已归位（有发布时间）：主题色「发帖 MM-dd HH:mm」；发布与下载不同天时
- *   追加灰色「· 下载 MM-dd」辅助信息；
- * - 未归位：灰色「下载 MM-dd HH:mm」（补拉完成后自动切换为发帖时间）。
- */
-private fun mediaTimeText(entity: DownloadHistoryEntity): String {
-    val publishedAt = entity.publishedAt
-    return if (publishedAt != null) {
-        val base = "发帖 ${formatTime(publishedAt)}"
-        val downloadDay = SimpleDateFormat("MM-dd", Locale.getDefault()).format(Date(entity.completedAt))
-        val publishDay = SimpleDateFormat("MM-dd", Locale.getDefault()).format(Date(publishedAt))
-        if (downloadDay != publishDay) "$base · 下载 $downloadDay" else base
-    } else {
-        "下载 ${formatTime(entity.completedAt)}"
-    }
-}
-
 private fun formatDuration(millis: Long): String {
     val totalSec = (millis / 1000).coerceAtLeast(0L)
     val h = totalSec / 3600
@@ -1960,10 +1811,7 @@ private fun formatDuration(millis: Long): String {
     else String.format(Locale.getDefault(), "%02d:%02d", m, s)
 }
 
-private fun formatTime(millis: Long): String =
-    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(millis))
-
-private fun formatFileSize(bytes: Long): String {
+internal fun formatFileSize(bytes: Long): String {
     if (bytes <= 0L) return "0 MB"
     val mb = bytes / 1024f / 1024f
     return if (mb >= 1024f) String.format(Locale.getDefault(), "%.1f GB", mb / 1024f)

@@ -221,9 +221,3 @@ class EncryptedBackupViewModel(
 }
 
 /** 容器装配入口（工厂共用）。 */
-fun createEncryptedBackupViewModel(container: AppContainer, application: Application) =
-    EncryptedBackupViewModel(
-        application = application,
-        manager = container.encryptedBackupManager,
-        cloudSyncPreferences = container.cloudSyncPreferences,
-    )

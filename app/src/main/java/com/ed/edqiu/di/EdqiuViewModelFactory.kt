@@ -8,6 +8,8 @@ import com.ed.edqiu.data.backup.HistoryBackupRepository
 import com.ed.edqiu.data.preferences.CloudSyncPreferences
 import com.ed.edqiu.data.preferences.SettingsRepository
 import com.ed.edqiu.data.repository.LinkHistoryRepository
+import com.ed.edqiu.data.repository.DownloadRepository
+import com.ed.edqiu.viewmodel.DownloadViewModel
 import com.ed.edqiu.data.repository.SavedLinkRepository
 import com.ed.edqiu.ui.backup.MediaBackupViewModel
 import com.ed.edqiu.ui.authors.AuthorsViewModel
@@ -25,6 +27,7 @@ class EdqiuViewModelFactory(
     private val linkHistoryRepository: LinkHistoryRepository,
     private val historyBackupRepository: HistoryBackupRepository,
     private val cloudSyncPreferences: CloudSyncPreferences,
+    private val downloadRepository: DownloadRepository,
     // 阶段 6：加密备份 + 恢复向导（懒取 container.encryptedBackupManager）
     private val encryptedBackupManager: com.ed.edqiu.backup.recovery.EncryptedBackupManager? = null,
     // 应用级下载作用域：收件箱/详情页下载执行不随页面销毁中断（退后台继续下载）
@@ -35,6 +38,7 @@ class EdqiuViewModelFactory(
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         return when {
+            modelClass.isAssignableFrom(DownloadViewModel::class.java) -> DownloadViewModel(downloadRepository) as T
             modelClass.isAssignableFrom(ListViewModel::class.java) ->
                 ListViewModel(
                     application,

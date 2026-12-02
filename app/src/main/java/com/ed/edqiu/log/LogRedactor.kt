@@ -11,10 +11,11 @@ package com.ed.edqiu.log
  * 1. URL 查询参数：sig/signature/token/auth/expire(s)/key/keyed/hash 等敏感参数值 → <redacted>；
  *    常规参数（id、dn、container 等）原样保留。
  * 2. 凭证头：Cookie / Set-Cookie / Authorization / Bearer / X-API-Key 的值 → <redacted>。
- * 3. 邮箱：本地名打码（保留前 2 字符 + ***@域名）。
- * 4. 绝对路径：/storage/emulated/N/... 与 /data/user|data/N/... 缩短为 …/<父目录>/<文件名>，
+ * 3. URL userinfo（Basic Auth）整体脱敏，避免账号密码随 server URL 进入日志。
+ * 4. 邮箱：本地名打码（保留前 2 字符 + ***@域名）。
+ * 5. 绝对路径：/storage/emulated/N/... 与 /data/user|data/N/... 缩短为 …/<父目录>/<文件名>，
  *    保留文件名便于排查，隐藏目录结构与用户存储全貌。
- * 5. 超长截断：超过 [MAX_LENGTH] 的消息截断并追加标记（防 logcat 单条刷屏/卡顿）。
+ * 6. 超长截断：超过 [MAX_LENGTH] 的消息截断并追加标记（防 logcat 单条刷屏/卡顿）。
  */
 object LogRedactor {
 
@@ -42,6 +43,11 @@ object LogRedactor {
 
     private val EMAIL_REGEX: Regex = Regex("""[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+""")
 
+    /** URL Basic Auth 中的 userinfo（常见为 username:password@host）。 */
+    private val URL_USERINFO_REGEX: Regex = Regex(
+        """(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]+@"""
+    )
+
     /** Android 常见绝对路径前缀：外置存储 /data/user(N)/data(N)。 */
     private val ABSOLUTE_PATH_REGEX: Regex = Regex(
         """/(?:storage/emulated/\d+|data/user/\d+|data/data)/[^\s"'<>|,;()\[\]]*"""
@@ -60,11 +66,13 @@ object LogRedactor {
         // 2. 凭证头 + Bearer token
         out = CREDENTIAL_HEADER_REGEX.replace(out) { match -> "${match.groupValues[1]}: $PLACEHOLDER" }
         out = BEARER_REGEX.replace(out) { match -> "${match.groupValues[1]} $PLACEHOLDER" }
-        // 3. 邮箱本地名打码
+        // 3. URL userinfo（Basic Auth）脱敏，避免 username:password@host 泄露
+        out = URL_USERINFO_REGEX.replace(out) { "${it.groupValues[1]}$PLACEHOLDER@" }
+        // 4. 邮箱本地名打码
         out = EMAIL_REGEX.replace(out) { match -> maskEmail(match.value) }
-        // 4. 绝对路径缩短
+        // 5. 绝对路径缩短
         out = ABSOLUTE_PATH_REGEX.replace(out) { match -> shortenPath(match.value) }
-        // 5. 超长截断
+        // 6. 超长截断
         return if (out.length > MAX_LENGTH) out.take(MAX_LENGTH) + "…[truncated]" else out
     }
 

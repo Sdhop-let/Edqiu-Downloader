@@ -5,6 +5,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 /**
  * Edqiu 主题入口（2026-10-10 固定配色重构；2026-10-21 强调色功能移除）。
@@ -51,7 +52,9 @@ fun EdqiuTheme(
  */
 @Composable
 fun statusColor(status: com.ed.edqiu.data.model.LinkStatus): Color {
-    val dark = isSystemInDarkTheme()
+    // 语义色必须跟随应用最终解析后的主题，而非仅跟随系统外观；
+    // 否则用户手动切换 LIGHT/DARK 时会拿到错误亮度的状态色。
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     return when (status) {
         com.ed.edqiu.data.model.LinkStatus.PENDING ->
             if (dark) StatusPendingDark else StatusPending

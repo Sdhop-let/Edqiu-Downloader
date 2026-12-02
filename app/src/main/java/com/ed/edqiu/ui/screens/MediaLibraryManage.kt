@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -251,23 +252,28 @@ fun CollectionsManageSheet(
                             )
                         }
                         if (pickMode == null) {
-                            Icon(
-                                Icons.Outlined.Edit,
-                                contentDescription = "重命名",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(17.dp)
-                                    .pressableNoRipple { renameTarget = collection }
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Icon(
-                                Icons.Outlined.Delete,
-                                contentDescription = "删除合集",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier
-                                    .size(17.dp)
-                                    .pressableNoRipple { deleteTarget = collection }
-                            )
+                            IconButton(
+                                onClick = { renameTarget = collection },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Edit,
+                                    contentDescription = "重命名",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { deleteTarget = collection },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Delete,
+                                    contentDescription = "删除合集",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -459,14 +465,17 @@ fun TagsManageSheet(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            Icon(
-                                Icons.Outlined.Delete,
-                                contentDescription = "删除标签",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .pressableNoRipple { deleteTarget = tag }
-                            )
+                            IconButton(
+                                onClick = { deleteTarget = tag },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Delete,
+                                    contentDescription = "删除标签",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         } else if (checked) {
                             Icon(
                                 Icons.Filled.Check,
@@ -627,14 +636,14 @@ fun TrashOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            Icon(
-                Icons.Outlined.Close,
-                contentDescription = "关闭回收站",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(22.dp)
-                    .pressableNoRipple(onClick = onBack)
-            )
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    Icons.Outlined.Close,
+                    contentDescription = "关闭回收站",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -693,23 +702,28 @@ fun TrashOverlay(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Icon(
-                            Icons.Outlined.RestoreFromTrash,
-                            contentDescription = "恢复",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .pressableNoRipple { onRestore(entry) }
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            Icons.Outlined.Delete,
-                            contentDescription = "彻底删除",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .pressableNoRipple { purgeTarget = entry }
-                        )
+                        IconButton(
+                            onClick = { onRestore(entry) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.RestoreFromTrash,
+                                contentDescription = "恢复",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { purgeTarget = entry },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Delete,
+                                contentDescription = "彻底删除",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -4,6 +4,7 @@ import android.util.Base64
 import android.util.Log
 import com.ed.edqiu.data.model.MediaFileTypes
 import com.ed.edqiu.log.EdqiuLog
+import com.ed.edqiu.log.LogRedactor
 import com.ed.edqiu.backup.http.toUserMessage
 import com.ed.edqiu.backup.model.BackupException
 import kotlinx.coroutines.Dispatchers
@@ -82,8 +83,9 @@ class WebDavEngine(
             405,  // HTTP_BAD_METHOD：目录已存在时部分服务器返回
         )
 
-        /** 安全写入文件名前缀（去掉 query / 截断超长），用于日志不暴露敏感。 */
-        private fun safeUrlForLog(url: String): String = url.take(160)
+        /** 日志仅保留不含 query/fragment 的 URL，并对 Basic Auth 等敏感字段脱敏。 */
+        private fun safeUrlForLog(url: String): String =
+            LogRedactor.redact(url.substringBefore('?').substringBefore('#')).take(160)
 
         /** 用户名脱敏：保留首 3 字符与域名/后 2 字符，中间掩码（排障可对号又不泄露）。 */
         private fun maskUsername(username: String): String {

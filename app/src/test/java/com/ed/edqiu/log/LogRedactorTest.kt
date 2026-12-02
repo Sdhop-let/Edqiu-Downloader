@@ -82,6 +82,15 @@ class LogRedactorTest {
         assertTrue(out.contains("X-API-Key: <redacted>"))
     }
 
+    // ==================== URL userinfo（Basic Auth）脱敏 ====================
+
+    @Test fun urlBasicAuthCredentialsRedacted() {
+        val out = LogRedactor.redact("sync failed at https://backup-user:FAKE_PASSWORD@nas.example.com/dav")
+        assertFalse(out.contains("backup-user"))
+        assertFalse(out.contains("FAKE_PASSWORD"))
+        assertTrue(out.contains("https://<redacted>@nas.example.com/dav"))
+    }
+
     // ==================== 规则 3：邮箱本地名打码 ====================
 
     @Test fun emailLocalPartMasked() {

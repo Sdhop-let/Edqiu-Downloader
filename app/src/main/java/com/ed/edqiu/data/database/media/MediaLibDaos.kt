@@ -179,7 +179,7 @@ interface DeletedMediaDao {
 /** 智能合集查询定义（8 类，不落表；MediaLibraryHistoryDao 实接线时迁入）。 */
 object SmartCollectionQueries {
     // 全部加列前缀 h.（download_history 别名），便于 JOIN 交叉表时复用。
-    // 详见 docs/plan/PHASE4_MEDIA_LIB_DESIGN.md §3.6。
+    // 详见 docs/archive/PHASE4_MEDIA_LIB_DESIGN.md §3.6。
 
     /** 收藏视图。 */
     const val FAVORITES =

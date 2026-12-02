@@ -127,7 +127,7 @@ android {
     // 修复：androidComponents.beforeVariants 对 release 显式恢复单测组件（HasUnitTestBuilder
     //   API，实验属性 onlyEnableUnitTestForTheTestedBuildType 设 false 实测不生效）；
     //   开启资源打包。副作用仅是 release 侧多注册一套 testReleaseUnitTest 任务（默认不执行）
-    //   与 JVM 单测多做一次资源处理（test 基线 88 用例已在验证阶段复跑确认）。
+    //   与 JVM 单测多做一次资源处理（当前 JVM 测试用例数以 test 报告为准）。
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -244,6 +244,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")
     implementation(composeBom)
+    androidTestImplementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
@@ -290,6 +291,8 @@ dependencies {
     androidTestImplementation("androidx.test:core-ktx:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation("androidx.sqlite:sqlite-framework:2.4.0")
     // 2026-11-28 阶段4：AppDatabase v17→v18 迁移测试（MigrationTestHelper，快照校验防线 R-5）
     androidTestImplementation("androidx.room:room-testing:2.8.5")

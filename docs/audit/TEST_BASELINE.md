@@ -1,5 +1,7 @@
 # 构建与测试基线报告（阶段 0 审计）
 
+> **历史快照（2026-11-28）**：本文记录当日审计结果，后续构建配置、测试数量与 lint 状态已变化。不要将其中的 88 用例、任务枚举失败或 lint 错误当作当前状态；当前发布检查以 `docs/RELEASE_CHECKLIST.md` 与最新 CI 结果为准。
+
 - 仓库：D:/Edqiu/repo，分支 main，commit 5f18ab7，审计时工作区干净
 - 审计时间：2026-11-28
 - 环境：Windows 11 / Temurin JDK 21.0.12（D:/AndroidDev/jdk/jdk21）/ Android SDK platforms;android-35+android-37, build-tools 35.0.0 / Gradle wrapper 9.9.0（腾讯镜像，gradle-wrapper.properties） / AGP 9.5.1 / Kotlin 2.4.21

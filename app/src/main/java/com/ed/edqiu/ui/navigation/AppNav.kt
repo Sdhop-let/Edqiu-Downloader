@@ -177,6 +177,7 @@ fun EdqiuApp(container: AppContainer) {
                         linkHistoryRepository = container.linkHistoryRepository,
                         historyBackupRepository = container.historyBackupRepository,
                         cloudSyncPreferences = container.cloudSyncPreferences,
+                        downloadRepository = container.downloadRepository,
                         encryptedBackupManager = container.encryptedBackupManager,
                         downloadScope = container.globalIoScope,
                         application = application
@@ -379,7 +380,12 @@ fun EdqiuApp(container: AppContainer) {
                                                 alpha = (0.3f + 0.7f * closeProgress).coerceIn(0f, 1f)
                                             }
                                     ) {
+                                        val inboxPendingCountFlow = remember(container) {
+                                            container.savedLinkRepository.observeUserPendingCount()
+                                        }
                                         AppNavigation(
+                                            downloadViewModel = viewModel<com.ed.edqiu.viewmodel.DownloadViewModel>(factory = factory),
+                                            inboxPendingCountFlow = inboxPendingCountFlow,
                                             // 2026-10：播放器操作反馈接入全局胶囊控制器
                                             onFeedback = { kind, text -> capsuleController.show(kind, text) },
                                             inboxContent = {
@@ -515,7 +521,6 @@ fun EdqiuApp(container: AppContainer) {
                                             // 导航栈（2026-10 修复：此前注册早于 NavHost，真机上
                                             // 返回被 NavHost 抢走，浮层底下页面被逐层弹空）
                                             BackHandler(enabled = true) {
-                                                android.util.Log.e("BackDispatch", "OVERLAY BH fired route=$route")
                                                 closeOverlay()
                                             }
                                             when (route) {

@@ -30,7 +30,7 @@
 
 ## 2. 单测门禁
 
-- [ ] JVM 单测全绿（基线 88 用例）：
+- [ ] JVM 单测全绿（当前约 323 个用例；以本次测试报告为准）：
   ```bash
   ./gradlew :app:testDebugUnitTest
   ```

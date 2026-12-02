@@ -64,7 +64,9 @@ class HistoryBackupRepositoryDeviceTest {
             )
         )
 
-        val backupUri = repository.backupToDirectory(Uri.fromFile(backupDir), retentionCount = 2)
+        val backupUri = requireNotNull(
+            repository.backupToDirectory(Uri.fromFile(backupDir), retentionCount = 2)
+        )
         val backupFile = File(requireNotNull(backupUri.path))
         val validated = repository.readAndValidate(Uri.fromFile(backupFile))
         val restored = validated.envelope.payload.activeLinks.single().toNormalizedSavedLink()

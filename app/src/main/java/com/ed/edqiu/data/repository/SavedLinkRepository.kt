@@ -36,6 +36,8 @@ class SavedLinkRepository(
 
     fun observeAll(): Flow<List<SavedLink>> = dao.observeAll()
 
+    fun observeUserPendingCount(): Flow<Int> = dao.observeUserPendingCount()
+
     /**
      * 收件箱列表（2026-10-21 双线隔离修复）：只含用户线（分享/手动捕获）。
      * 订阅线作品（origin=subscription）归「作品订阅」页，不再混入收件箱。

@@ -638,7 +638,8 @@ private fun GlassQueueItemRow(
         IconButton(
             onClick = onMoveUp,
             enabled = index > 0,
-            modifier = Modifier.size(28.dp)
+            // 保留紧凑图标视觉，同时满足 Android 最小 48dp 触控热区。
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 Icons.Default.KeyboardArrowUp,
@@ -650,7 +651,8 @@ private fun GlassQueueItemRow(
         IconButton(
             onClick = onMoveDown,
             enabled = !isLast,
-            modifier = Modifier.size(28.dp)
+            // 保留紧凑图标视觉，同时满足 Android 最小 48dp 触控热区。
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 Icons.Default.KeyboardArrowDown,
@@ -661,7 +663,8 @@ private fun GlassQueueItemRow(
         }
         IconButton(
             onClick = onRemove,
-            modifier = Modifier.size(28.dp)
+            // 保留紧凑图标视觉，同时满足 Android 最小 48dp 触控热区。
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 Icons.Default.Delete,

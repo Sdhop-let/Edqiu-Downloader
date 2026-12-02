@@ -198,7 +198,9 @@ fun AppNavigation(
     // BackHandler 后注册者优先，本文件的返回 Handler 注册晚于 AppNav 的浮层返回，
     // 若不屏蔽，浮层开着按返回会先弹走底下的导航栈（肉眼不可见），连按数次后
     // 浮层关闭时露出的已是起点页（如收件箱），用户视角=「返回后页面不对/返回无效」
-    navBackGated: Boolean = false
+    navBackGated: Boolean = false,
+    downloadViewModel: DownloadViewModel,
+    inboxPendingCountFlow: kotlinx.coroutines.flow.Flow<Int>
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -208,7 +210,6 @@ fun AppNavigation(
     // mIsAnimationCallback=true（predictive progress 正常分发），删除后变 false。
     // 疑似其 enabled 状态变化触发 dispatcher 重新向平台注册 ANIMATION 回调
     BackHandler(enabled = !navBackGated && navController.previousBackStackEntry != null) {
-        android.util.Log.e("BackDispatch", "NAVHOST BH fired gated=$navBackGated")
         navController.popBackStack()
     }
     // 2026-10-21 清理：旧「下载器」Home 模式（edqiuMode=false 分支）已随
@@ -228,7 +229,6 @@ fun AppNavigation(
         }
     }
 
-    val downloadViewModel: DownloadViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val historyViewModel: HistoryViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val playerViewModel: PlayerViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     // 屏幕中心（Scaffold 缩放锚点）：退场定位矩形的缩放换算基准
@@ -271,11 +271,7 @@ fun AppNavigation(
 
     // 收件箱用户线待处理数（2026-10-24 死功能救活 + 2026-11-07 上提作用域）：
     // 悬浮栏与回退标准栏都要用（回退栏旧实现没有红点，两形态功能不对等）
-    val badgeContext = androidx.compose.ui.platform.LocalContext.current
-    val inboxPendingBadge by remember {
-        com.ed.edqiu.data.db.EdqiuDatabase.getDatabase(badgeContext)
-            .savedLinkDao().observeUserPendingCount()
-    }.collectAsStateWithLifecycle(initialValue = 0)
+    val inboxPendingBadge by inboxPendingCountFlow.collectAsStateWithLifecycle(initialValue = 0)
 
     // ---- 液态玻璃（Backdrop 库）：内层 shell 捕获层 ----
     // shellBackdrop 只记录页面内容（NavHost）；底栏位于捕获链外，

@@ -2,6 +2,7 @@ package com.ed.edqiu.background
 
 import android.content.Context
 import android.util.Log
+import com.ed.edqiu.log.EdqiuLog
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -92,7 +93,7 @@ class WebDavAutoBackupWorker(
             Log.i(TAG, "自动备份未开启或连接未验证，跳过")
             return Result.success()
         }
-        Log.i(TAG, "开始自动双向同步，server=${account.serverUrl}, remotePath=${if (prefs.providerId == "ctfile") "" else account.remotePath}")
+        EdqiuLog.i(TAG, "开始自动双向同步，server=${account.serverUrl}, remotePath=${if (prefs.providerId == "ctfile") "" else account.remotePath}")
         // 备份中心历史前置快照（2026-10）：同 WebDavManualSync 口径
         val firstEver = prefs.lastSyncTime == 0L
         val recovering = prefs.syncInProgress

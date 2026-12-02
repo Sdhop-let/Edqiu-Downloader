@@ -50,6 +50,9 @@ jobs:
             echo "SIGNING_KEYSTORE_BASE64 not set — falling back to debug-signed APK (fresh installs only)"
           fi
 
+      - name: Run JVM unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
       - name: Build APK
         run: |
           set -o pipefail
