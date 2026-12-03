@@ -2,7 +2,7 @@
   "schema": 1,
   "minVersionCode": 104,
   "updatedAt": "2026-11-29",
-  "note": "Edqiu 远程接口清单（X 检测 + FXTwitter 解析主机 + Bluesky 端点/媒体主机 + WebDAV 预设覆盖 + 公告 + 引擎 pinned 哈希）。App 内置默认值与本地缓存失效时拉取本文件热更新——改这里等于热更新所有客户端，无需发版。queryId 取自 X 网页版当前在线值。fxHosts 必须是 FXTwitter 兼容 API 实例（响应含 code/tweet/media.* 结构，如自建 fxtwitter 部署），路径由客户端自行拼接；bskyEndpoint 为 Bluesky 公共 AppView 根地址；bskyMediaHosts 为 Bluesky 媒体直下主机替换列表（AppView 返回的媒体 URL 主机不可达时按序替换主机重试，空 = 原样下载；E-0.1.3 / versionCode 103 起消费，旧版本自动忽略）。webdavPresets 按 id 覆盖内置网盘预设（123pan/ctfile/clouddrive2/cstcloud/infinicloud/jianguoyun，可选 name/serverUrlTemplate/description 字段）；announcements 为收件箱顶部公告胶囊（id/text 必填，severity=info|warn，url 可选须 https，minApp/maxApp 按 versionCode 区间，once=true 已读不再显示）。2026-11-28 P1-3 加固：fxHosts/bskyEndpoint/bskyMediaHosts 受客户端域后缀白名单约束（内置 fxtwitter.com / bsky.app / bsky.app+bsky.social 基准），白名单外主机被整体拒绝；allowedHostSuffixes 可扩展白名单（点分域后缀，1-20 条，无 scheme/端口/通配符）。engineHashes 为 yt-dlp 引擎 pinned sha256（version → 64 位 hex，value 必须与 yt-dlp 官方 release SHA2-256SUMS 中 yt-dlp 条目一致；客户端镜像降级下载时以此校验，哈希与下载通道分离）。minVersionCode=104 强制更新门槛；E-0.1.4 起强更策略以根目录 cloud_config.json 为权威，本字段为「从未拉到过云控配置」客户端的回退值。",
+  "note": "Edqiu 远程接口清单（X 检测 + FXTwitter 解析主机 + Bluesky 端点/媒体主机 + WebDAV 预设覆盖 + 公告 + 引擎 pinned 哈希）。App 内置默认值与本地缓存失效时拉取本文件热更新——改这里等于热更新所有客户端，无需发版。queryId 取自 X 网页版当前在线值。fxHosts 必须是 FXTwitter 兼容 API 实例（响应含 code/tweet/media.* 结构，如自建 fxtwitter 部署），路径由客户端自行拼接；bskyEndpoint 为 Bluesky 公共 AppView 根地址；bskyMediaHosts 为 Bluesky 媒体直下主机替换列表（AppView 返回的媒体 URL 主机不可达时按序替换主机重试，空 = 原样下载；E-0.1.3 / versionCode 103 起消费，旧版本自动忽略）。webdavPresets 是设置页 WebDAV 服务商的唯一云控列表（完整条目，name/serverUrlTemplate 必填；数组为空表示移除全部云控服务商，仅保留本地“自定义”入口）；announcements 为收件箱顶部公告胶囊（id/text 必填，severity=info|warn，url 可选须 https，minApp/maxApp 按 versionCode 区间，once=true 已读不再显示）。2026-11-28 P1-3 加固：fxHosts/bskyEndpoint/bskyMediaHosts 受客户端域后缀白名单约束（内置 fxtwitter.com / bsky.app / bsky.app+bsky.social 基准），白名单外主机被整体拒绝；allowedHostSuffixes 可扩展白名单（点分域后缀，1-20 条，无 scheme/端口/通配符）。engineHashes 为 yt-dlp 引擎 pinned sha256（version → 64 位 hex，value 必须与 yt-dlp 官方 release SHA2-256SUMS 中 yt-dlp 条目一致；客户端镜像降级下载时以此校验，哈希与下载通道分离）。minVersionCode=104 强制更新门槛；E-0.1.4 起强更策略以根目录 cloud_config.json 为权威，本字段为「从未拉到过云控配置」客户端的回退值。",
   "bearer": "enc1:wpCBH+GQx7xBqNxJo5P5oxDK5mT7voH8L4VS2fnHsJuobxxFleTIoy6palz1Awqe007UGKdrc7SsgKhJJk1K73lFAc7dodSLQ4jEtfYTaiBzKJQXDUejVoa0TI4dDylRBkpbBEyFsBM/QN2M3rmhKvHqgCHVc1ADiYE2QBBxt5ZRiQRv",
   "queryIds": {
     "userByScreenName": "sLVLhk0bGj3MVFEKTdax1w",
@@ -17,7 +17,66 @@
   "engineHashes": {
     "2025.11.12": "89a0d9058ea9018e380b7771898ff46e393a1986dcd13fef331693c87ce1fca4"
   },
-  "webdavPresets": [],
+  "webdavPresets": [
+    {
+      "id": "123pan",
+      "name": "123网盘",
+      "serverUrlTemplate": "https://webdav-{账号ID}.pd1.123pan.cn/webdav",
+      "remotePathTemplate": "/",
+      "description": "官方 WebDAV（需 VIP）。使用网页端生成的应用密码；服务器地址以账号控制台显示为准。",
+      "needsMembership": true
+    },
+    {
+      "id": "ctfile",
+      "name": "城通网盘",
+      "serverUrlTemplate": "https://dav.ctfile.com/ws<用户ID>",
+      "remotePathTemplate": "",
+      "description": "官方 WebDAV 仅会员可用。以网页端专属地址为准，远程目录留空；注意服务条款限制。",
+      "needsMembership": true
+    },
+    {
+      "id": "clouddrive2",
+      "name": "CloudDrive2 / alist",
+      "serverUrlTemplate": "http://<内网IP>:19798/dav",
+      "remotePathTemplate": "/",
+      "description": "填写运行 CloudDrive2/alist 的设备地址与 WebDAV 端口。阿里云盘、百度网盘等可经挂载后使用；Edqiu 不直接连接这些厂商私有 API。"
+    },
+    {
+      "id": "jianguoyun",
+      "name": "坚果云",
+      "serverUrlTemplate": "https://dav.jianguoyun.com/dav/",
+      "remotePathTemplate": "/Edqiu",
+      "description": "使用第三方应用密码；免费账户有月流量限制，请先在网页端创建 Edqiu 目录。"
+    },
+    {
+      "id": "infinicloud",
+      "name": "InfiniCloud",
+      "serverUrlTemplate": "https://webdav.teracloud.jp/dav/",
+      "remotePathTemplate": "/Edqiu",
+      "description": "使用 My Page 中的 WebDAV 地址及 Apps Password。"
+    },
+    {
+      "id": "cstcloud",
+      "name": "数据胶囊",
+      "serverUrlTemplate": "https://data.cstcloud.cn/dav",
+      "remotePathTemplate": "",
+      "description": "仅适合服务端允许的文件类型；如无法上传媒体，请换用其他 WebDAV 服务。"
+    },
+    {
+      "id": "alipan_clouddrive2",
+      "name": "阿里云盘（经 CloudDrive2）",
+      "serverUrlTemplate": "http://<内网IP>:19798/dav",
+      "remotePathTemplate": "/阿里云盘/Edqiu",
+      "description": "非官方直连：先在 CloudDrive2 中挂载阿里云盘，再填写 CloudDrive2 的局域网 WebDAV 地址、账号和密码。"
+    },
+    {
+      "id": "nextcloud",
+      "name": "Nextcloud / NAS",
+      "serverUrlTemplate": "https://<你的域名>/remote.php/dav/files/<用户名>/",
+      "remotePathTemplate": "/Edqiu",
+      "description": "通用 WebDAV 模板；具体路径以服务端文档为准。"
+    }
+  ],
   "announcements": [
     {
       "id": "e013-upgrade-notice",

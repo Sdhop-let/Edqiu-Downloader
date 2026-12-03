@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.ui.screens
+package com.ed.edqiu.ui.screens
 
 import android.content.Context
 import android.content.Intent
@@ -197,6 +197,7 @@ fun DownloaderSettingsPage(
     var webDavPassword by remember { mutableStateOf("") }
     var webDavRemotePath by remember { mutableStateOf("Edqiu") }
     var webDavProviderId by remember { mutableStateOf("custom") }
+    var webDavProviderOptions by remember { mutableStateOf(webDavProviders) }
     var lastSyncTime by remember { mutableLongStateOf(0L) }
     var syncedCount by remember { mutableIntStateOf(0) }
     // 2026-10：「立即同步」状态挂应用级运行器 WebDavManualSync——退出页面同步继续，
@@ -238,10 +239,13 @@ fun DownloaderSettingsPage(
         cookiesConfigured = cookiePreferences.hasCookies()
 
         useWebDavSync = cloudSyncPreferences.enabled
-        // 2026-11-12 预设可能被移除（如已删除的 migu）：加载时校验，不在列表则
-        // 回退 custom 并回写，避免 chips 无选中 + 描述 fallback 割裂
+        // Provider definitions are cloud-owned. Only the generic manual/custom entry is local.
+        webDavProviderOptions = webDavProvidersWithCloud(
+            com.ed.edqiu.data.xapi.XApiClient.webdavPresetsSafe(context)
+        )
+        // A provider removed by cloud control falls back to the local custom form.
         val storedPid = cloudSyncPreferences.providerId
-        webDavProviderId = if (webDavProviders.any { it.id == storedPid }) storedPid else "custom"
+        webDavProviderId = if (webDavProviderOptions.any { it.id == storedPid }) storedPid else "custom"
         if (webDavProviderId != storedPid) cloudSyncPreferences.providerId = webDavProviderId
         // 2026-10 每网盘独立配置：输入框加载当前选中预设自己的凭证（cfg_{pid}_*）
         val account = cloudSyncPreferences.accountFor(webDavProviderId)
@@ -1074,6 +1078,7 @@ fun DownloaderSettingsPage(
                             // 2026-10 每网盘独立配置：切换预设 = 切换到该网盘自己的凭证命名空间。
                             // 未保存的编辑直接丢弃（保存语义 = 测试连接成功才落盘）；
                             // 该网盘已保存过地址则显示已存值，模板仅在该网盘首次配置时填入。
+                            providers = webDavProviderOptions,
                             onProviderSelected = { provider ->
                                 webDavProviderId = provider.id
                                 cloudSyncPreferences.providerId = provider.id
@@ -1091,8 +1096,8 @@ fun DownloaderSettingsPage(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = (webDavProviders.firstOrNull { it.id == webDavProviderId }
-                                ?: webDavProviders.last()).description,
+                            text = (webDavProviderOptions.firstOrNull { it.id == webDavProviderId }
+                                ?: webDavProviderOptions.last()).description,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1198,8 +1203,8 @@ fun DownloaderSettingsPage(
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = {
-                                val provider = webDavProviders.firstOrNull { it.id == webDavProviderId }
-                                    ?: webDavProviders.last()
+                                val provider = webDavProviderOptions.firstOrNull { it.id == webDavProviderId }
+                                    ?: webDavProviderOptions.last()
                                 cloudSyncPreferences.clearAccount(webDavProviderId)
                                 // 表单回填模板、复位验证态
                                 webDavServerUrl = provider.serverUrlTemplate

@@ -82,7 +82,7 @@ class ThirdPartyApiResolver {
         val out = mutableListOf<ThirdPartyMedia>()
         val seen = mutableSetOf<String>()
 
-        fun add(url: String?, kind: String, thumbnail: String? = null) {
+        fun add(url: String?, kind: String, thumbnail: String? = null, mimeType: String? = null) {
             val clean = url?.trim().takeIf { !it.isNullOrBlank() && it.startsWith("http") } ?: return
             val key = clean.substringBefore("?")
             if (!seen.add(key)) return
@@ -92,13 +92,19 @@ class ThirdPartyApiResolver {
             if (kind == "video" && clean.substringBefore("?").substringAfterLast('.', "").equals("m3u8", true)) return
             val ext = if (kind == "image") {
                 val format = Regex("[?&]format=([a-zA-Z0-9]+)").find(clean)?.groupValues?.getOrNull(1)?.lowercase()
+                val mime = mimeType?.substringBefore(';')?.trim()?.lowercase()
+                val mimeExt = when (mime) {
+                    "image/jpeg" -> "jpg"
+                    else -> mime?.substringAfter("image/")
+                }
                 format?.takeIf { it in IMAGE_EXTS }
-                    ?: clean.substringBefore("?").substringAfterLast('.', "jpg").lowercase().takeIf { it in IMAGE_EXTS }
+                    ?: mimeExt?.takeIf { it in IMAGE_EXTS }
+                    ?: clean.substringBefore("?").substringBefore("#").substringAfterLast('.', "jpg").lowercase().takeIf { it in IMAGE_EXTS }
                     ?: "jpg"
             } else {
                 // P3 审计修复（2026-11-21）：视频扩展名按 URL 实推（形态②③可能给 webm 等），
                 // 不再硬编码 mp4 造成内容/扩展名不符
-                clean.substringBefore("?").substringAfterLast('.', "")
+                clean.substringBefore("?").substringBefore("#").substringAfterLast('.', "")
                     .lowercase().takeIf { it in VIDEO_EXTS } ?: "mp4"
             }
             out += ThirdPartyMedia(clean, kind, ext, "best", thumbnail)
@@ -132,20 +138,58 @@ class ThirdPartyApiResolver {
             (0 until array.length()).forEach { i ->
                 val item = array.optJSONObject(i) ?: return@forEach
                 val type = item.optString("type", item.optString("media_type", "")).lowercase()
-                val kind = if (type.contains("photo") || type.contains("image") || type.contains("pic")) "image" else "video"
+                val mediaUrl = item.firstString("video_url", "image_url", "url", "media_url_https", "media_url")
+                val kind = inferKind(item, type, mediaUrl)
                 add(
-                    item.firstString("url", "video_url", "image_url", "media_url_https", "media_url"),
+                    mediaUrl,
                     kind,
-                    item.optStringOrNull("thumbnail") ?: item.optStringOrNull("thumb")
+                    item.optStringOrNull("thumbnail") ?: item.optStringOrNull("thumb"),
+                    item.firstString("content_type", "mime_type", "mimeType")
                 )
             }
         }
         if (out.isNotEmpty()) return out
 
-        // 形态③：单链接（data.url / url / video_url）
-        add(data.firstString("url", "video_url", "videoUrl"), "video", data.optStringOrNull("thumbnail"))
-        if (out.isEmpty()) add(root.firstString("url", "video_url", "videoUrl"), "video", root.optStringOrNull("thumbnail"))
+        // 形态③：单链接。Some providers omit type and only expose image_url; preserve image kind.
+        val singleDataUrl = data.firstString("video_url", "videoUrl", "image_url", "url")
+        if (singleDataUrl != null) {
+            val kind = inferKind(data, data.optString("type", data.optString("media_type", "")).lowercase(), singleDataUrl)
+            add(
+                singleDataUrl,
+                kind,
+                data.optStringOrNull("thumbnail"),
+                data.firstString("content_type", "mime_type", "mimeType")
+            )
+        }
+        if (out.isEmpty()) {
+            val singleRootUrl = root.firstString("video_url", "videoUrl", "image_url", "url")
+            if (singleRootUrl != null) {
+                val kind = inferKind(root, root.optString("type", root.optString("media_type", "")).lowercase(), singleRootUrl)
+                add(
+                    singleRootUrl,
+                    kind,
+                    root.optStringOrNull("thumbnail"),
+                    root.firstString("content_type", "mime_type", "mimeType")
+                )
+            }
+        }
         return out
+    }
+
+    /** Infer media kind from explicit type, then dedicated URL fields/MIME/extension. */
+    private fun inferKind(item: JSONObject, type: String, url: String?): String {
+        when {
+            type.contains("photo") || type.contains("image") || type.contains("pic") -> return "image"
+            type.contains("video") || type.contains("gif") || type.contains("movie") -> return "video"
+        }
+        if (item.optStringOrNull("image_url") != null && item.optStringOrNull("video_url") == null) return "image"
+        if (item.optStringOrNull("video_url") != null) return "video"
+        val mime = item.firstString("content_type", "mime_type", "mimeType")?.lowercase().orEmpty()
+        if (mime.startsWith("image/")) return "image"
+        if (mime.startsWith("video/")) return "video"
+        val cleanUrl = url?.substringBefore("?")?.substringBefore("#").orEmpty()
+        val ext = cleanUrl.substringAfterLast('.', "").lowercase()
+        return if (ext in IMAGE_EXTS) "image" else "video"
     }
 
     private fun JSONObject.optObjects(key: String): List<JSONObject> {

@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.service
+package com.ed.edqiu.service
 
 import android.content.Context
 import android.util.Log
@@ -192,7 +192,7 @@ object YoutubeDLService {
             }
             Result.success(parseDumpJson(result.out))
         } catch (e: Exception) {
-            Log.e(TAG, "probeVideoFormats error for $url", e)
+            com.ed.edqiu.log.EdqiuLog.e(TAG, "probeVideoFormats error for $url", e)
             Result.failure(translateLinkerFailure(e))
         }
     }

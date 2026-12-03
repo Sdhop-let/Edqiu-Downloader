@@ -23,12 +23,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ed.edqiu.backup.recovery.RestorePlanner
 import com.ed.edqiu.ui.components.EdqiuTextField
+import kotlinx.coroutines.launch
 
 /**
  * 阶段 6 加密备份 + 恢复向导（任务书 9.3/9.5；设计文档 PHASE6_BACKUP_DESIGN.md）。
@@ -44,6 +46,7 @@ fun EncryptedBackupSection(
     val step by vm.step.collectAsState()
     val creating by vm.creating.collectAsState()
     val createFeedback by vm.createFeedback.collectAsState()
+    val mediaEncryptionEnabled by vm.mediaSyncEncryptionEnabled.collectAsState()
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -86,6 +89,59 @@ fun EncryptedBackupSection(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+
+            HorizontalDivider()
+
+            // ── WebDAV 媒体端到端加密（独立于 .eqb 配置与恢复口令校验值）──
+            var mediaPass by remember { mutableStateOf("") }
+            var mediaFeedback by remember { mutableStateOf<String?>(null) }
+            val scope = rememberCoroutineScope()
+            Text("WebDAV 媒体同步加密", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "加密媒体正文、文件路径与哈希索引；网盘仍可见对象数量、密文大小和访问时间。" +
+                    "旧明文文件会保留，不会在启用时自动删除。请先在各设备设置相同的恢复口令。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            EdqiuTextField(
+                value = mediaPass,
+                onValueChange = { mediaPass = it },
+                label = "输入恢复口令以初始化 / 解锁媒体同步",
+                singleLine = true,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val result = vm.initializeMediaSyncEncryption(mediaPass)
+                            mediaFeedback = result.fold(
+                                onSuccess = { "媒体加密已初始化并启用。每台新设备都需用相同恢复口令解锁。" },
+                                onFailure = { it.message ?: "媒体加密设置失败" },
+                            )
+                        }
+                    },
+                    enabled = mediaPass.isNotBlank(),
+                ) { Text(if (mediaEncryptionEnabled) "设置当前网盘密钥" else "初始化本机密钥") }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            val result = vm.unlockMediaSyncEncryption(mediaPass)
+                            mediaFeedback = result.fold(
+                                onSuccess = { "已使用恢复口令解锁网盘密钥并启用加密同步。" },
+                                onFailure = { it.message ?: "解锁媒体密钥失败" },
+                            )
+                        }
+                    },
+                    enabled = mediaPass.isNotBlank(),
+                ) { Text("解锁已有网盘密钥") }
+                if (mediaEncryptionEnabled) {
+                    OutlinedButton(onClick = {
+                        vm.disableMediaSyncEncryption()
+                        mediaFeedback = "已暂停加密传输；远端密文和旧明文均保留。"
+                    }) { Text("暂停加密") }
+                }
+            }
+            mediaFeedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
             HorizontalDivider()
 

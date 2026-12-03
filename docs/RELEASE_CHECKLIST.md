@@ -10,9 +10,9 @@
 
 - [ ] **apk_backups / snapshots 不动**：发版前历史安装包备份（`apk_backups/`）与存档快照
   （`snapshots/`）一律**不得删除、覆盖、清理**——回滚与混淆 crash 对照全靠它们。
-- [ ] **mapping.txt 留档**：每次发版把
-  `app/build/outputs/mapping/release/mapping.txt`
-  与该版 APK 一起归档进备份目录（同命名同版本号）。自 E 阶段起 release 开了 R8
+- [ ] **mapping.txt 留档**：Release workflow 必须验证并将
+  `app/build/outputs/mapping/release/mapping.txt` 与 APK、签名证书指纹一同上传为 Release 资产；
+  维护者仍需将其按版本归档到 `apk_backups/`。自 E 阶段起 release 开了 R8
   （`minifyEnabled=true`），没有 mapping 的线上 crash 堆栈无法还原。
 - [ ] **不动版本号/签名/applicationId**：versionCode/versionName、keystore、
   `applicationId=com.ed.Edqiu` 任何改动须走独立决策，不得搭车发版。
@@ -88,11 +88,10 @@
 
 ## 8. 签名门禁
 
-- [ ] release 包为正式签名（`keystore.properties` 四项齐全；CI 侧 Secrets 配置齐全时
-  自动出正式包）——**已装用户才能覆盖升级**。
+- [ ] release 包为正式签名（GitHub Secrets 四项缺一则 Release workflow fail-fast；不再回退 debug 包）——**已装用户才能覆盖升级**。
 - [ ] 与上一版签名同源（2026-10-25 起 debug/release 同用正式密钥）；
   覆盖安装实测通过（见第 3 项）。
-- [ ] 禁止发布 debug 签名包给已装用户（CI 回退路径仅限全新安装场景，Release 正文须标注）。
+- [ ] 禁止发布 debug 签名包；Release workflow 已要求签名 Secrets 缺失即失败，并只发布正式签名 Release APK。
 
 ## 9. 变更说明门禁
 

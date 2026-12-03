@@ -37,6 +37,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import com.ed.edqiu.ui.util.rememberReduceMotion
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,8 +61,7 @@ import com.ed.edqiu.ui.privacy.LocalPrivacyBlur
 import com.ed.edqiu.ui.privacy.PrivacyBlurBox
 import com.ed.edqiu.ui.privacy.PrivacyText
 import com.ed.edqiu.data.model.SavedLink
-import com.ed.edqiu.ui.components.GlassSurface
-import com.ed.edqiu.ui.components.GlassTier
+import com.ed.edqiu.ui.components.ContentSurface
 import com.ed.edqiu.ui.theme.statusColor
 import com.ed.edqiu.ui.util.formatRelativeTime
 
@@ -101,16 +105,18 @@ fun LinkCard(
     val privacyActive = LocalPrivacyBlur.current
     var reveal by remember(link.tweetId, privacyActive) { mutableStateOf(false) }
     val hideText = privacyActive && !reveal
+    val reduceMotion = rememberReduceMotion()
+    val isSelectedForSemantics = selected
 
-    // L1 玻璃卡片（双层玻璃：卡片在玻璃背景上的玻璃）—— 圆角 20dp 对齐原型 .lcard
-    // 列表滚动项关闭 shadow：Modifier.shadow 创建独立 RenderNode，滚动合成压力大
+    // Inbox entries are content, not transient controls: keep the card surface quiet so URLs,
+    // status and thumbnail remain primary; Liquid Glass is reserved for the floating toolbar.
     // 按压反馈（2026-09-14）：iOS 风按压缩放（0.975）替代涟漪 —— 按下即跟手，松手弹性回位
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     // 隐私模式下手势不走 interactionSource，用 reveal 补按压缩放反馈
     val effectivePressed = if (privacyActive) reveal else pressed
     val cardScale by animateFloatAsState(
-        targetValue = if (effectivePressed) 0.975f else 1f,
+        targetValue = if (effectivePressed && !reduceMotion) 0.975f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 1100f),
         label = "linkCardPress"
     )
@@ -131,8 +137,7 @@ fun LinkCard(
             onLongClick = onLongClick
         )
     }
-    GlassSurface(
-        tier = GlassTier.L1,
+    ContentSurface(
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -141,6 +146,10 @@ fun LinkCard(
                 scaleY = cardScale
             }
             .then(gestureModifier)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                this.selected = isSelectedForSemantics
+            }
     ) {
         // 选中态：状态色描边 + 淡底
         Box(

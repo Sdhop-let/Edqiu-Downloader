@@ -6,6 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ed.edqiu.backup.crypto.BackupPassphraseException
 import com.ed.edqiu.backup.recovery.EncryptedBackupManager
+import com.ed.edqiu.backup.crypto.EncryptedMediaSyncKeyManager
+import com.ed.edqiu.service.EncryptedWebDavSync
+import com.ed.edqiu.backup.provider.WebDavCredential
+import com.ed.edqiu.backup.provider.WebDavEngine
 import com.ed.edqiu.backup.recovery.RestorePlanner
 import com.ed.edqiu.data.backup.RestoreMode
 import com.ed.edqiu.data.preferences.CloudSyncPreferences
@@ -63,6 +67,9 @@ class EncryptedBackupViewModel(
     private val _createFeedback = MutableStateFlow<String?>(null)
     val createFeedback: StateFlow<String?> = _createFeedback.asStateFlow()
 
+    private val _mediaSyncEncryptionEnabled = MutableStateFlow(cloudSyncPreferences.mediaSyncEncryptionEnabled)
+    val mediaSyncEncryptionEnabled: StateFlow<Boolean> = _mediaSyncEncryptionEnabled.asStateFlow()
+
     /** 口令仅内存暂存；向导结束/重置时清空。 */
     private var passphrase: String = ""
 
@@ -81,6 +88,59 @@ class EncryptedBackupViewModel(
         if (!manager.verifyRecoveryPassphrase(input)) return false
         passphrase = input
         return true
+    }
+
+    /** First-device initialization or retry after a failed key-envelope upload. */
+    suspend fun initializeMediaSyncEncryption(input: String): Result<Unit> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                require(manager.verifyRecoveryPassphrase(input)) { "恢复口令不匹配" }
+                val localStore = cloudSyncPreferences.mediaSyncKeyStore()
+                val keyManager = EncryptedMediaSyncKeyManager(localStore)
+                var envelope = cloudSyncPreferences.mediaSyncKeyEnvelope()
+                if (envelope == null) {
+                    envelope = keyManager.initialize(input)
+                    cloudSyncPreferences.saveMediaSyncKeyEnvelope(envelope)
+                } else {
+                    keyManager.unlock(input, envelope)
+                }
+                val account = cloudSyncPreferences.currentAccount()
+                require(account.isComplete) { "请先配置并测试 WebDAV 连接" }
+                val credential = WebDavCredential(
+                    serverUrl = account.serverUrl,
+                    username = account.username,
+                    password = account.password,
+                    remotePath = if (cloudSyncPreferences.providerId == "ctfile") "" else account.remotePath,
+                )
+                val engine = WebDavEngine { cloudSyncPreferences.allowInsecureTls }
+                EncryptedWebDavSync.publishKeyEnvelope(
+                    getApplication<Application>(), cloudSyncPreferences, engine, credential,
+                ).getOrThrow()
+                cloudSyncPreferences.mediaSyncEncryptionEnabled = true
+                _mediaSyncEncryptionEnabled.value = true
+                passphrase = input
+            }
+        }
+
+    /** New-device path: fetch remote key envelope, verify recovery phrase, then wrap master locally. */
+    suspend fun unlockMediaSyncEncryption(input: String): Result<Unit> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                require(manager.verifyRecoveryPassphrase(input)) { "请先在本机设置与网盘相同的恢复口令" }
+                val envelope = EncryptedWebDavSync.fetchKeyEnvelope(
+                    getApplication<Application>(), cloudSyncPreferences,
+                ).getOrThrow()
+                EncryptedMediaSyncKeyManager(cloudSyncPreferences.mediaSyncKeyStore()).unlock(input, envelope)
+                cloudSyncPreferences.saveMediaSyncKeyEnvelope(envelope)
+                cloudSyncPreferences.mediaSyncEncryptionEnabled = true
+                _mediaSyncEncryptionEnabled.value = true
+                passphrase = input
+            }
+        }
+
+    fun disableMediaSyncEncryption() {
+        cloudSyncPreferences.mediaSyncEncryptionEnabled = false
+        _mediaSyncEncryptionEnabled.value = false
     }
 
     // ---------------- 向导：创建加密备份 ----------------

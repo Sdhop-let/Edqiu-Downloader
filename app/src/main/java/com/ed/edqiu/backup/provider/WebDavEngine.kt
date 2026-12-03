@@ -132,6 +132,9 @@ class WebDavEngine(
 
     private fun buildClient(trustAll: Boolean): OkHttpClient {
         val builder = OkHttpClient.Builder()
+            // Prevent an HTTPS DAV endpoint from silently downgrading to cleartext HTTP.
+            // Requests carry preemptive Basic Authorization, so SSL redirects must not be followed.
+            .followSslRedirects(false)
             .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .readTimeout(READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .writeTimeout(WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)

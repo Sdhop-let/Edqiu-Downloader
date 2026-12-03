@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.ui.screens
+package com.ed.edqiu.ui.screens
 
 import com.ed.edqiu.ui.util.pressableNoRipple
 import android.content.Intent
@@ -384,7 +384,7 @@ fun MediaLibraryScreen(
             if (trigger != LibraryScanTrigger.Periodic) {
                 syncMessage = if (trigger == LibraryScanTrigger.AutoEnter) "正在自动刷新媒体库..." else "正在同步媒体库..."
             }
-            historyViewModel.scanLocalVideos {
+            val acceptedByViewModel = historyViewModel.scanLocalVideos {
                 markComplete()
                 if (trigger != LibraryScanTrigger.Periodic) {
                     syncMessage = if (trigger == LibraryScanTrigger.AutoEnter) "媒体库已自动刷新" else "同步完成，媒体库已刷新"
@@ -394,6 +394,10 @@ fun MediaLibraryScreen(
                     }
                 }
             }
+            if (!acceptedByViewModel && trigger != LibraryScanTrigger.Periodic) {
+                syncMessage = "已有媒体库刷新任务正在进行"
+            }
+            acceptedByViewModel
         }
         if (!accepted && trigger == LibraryScanTrigger.Manual) {
             syncMessage = "媒体库正在刷新中..."
@@ -1003,8 +1007,7 @@ fun MediaLibraryScreen(
                     // 用户保留策略：未选 = 全部保留（无任何默认删除）
                     var keepId by remember { mutableStateOf<String?>(null) }
                     val largest = group.items.maxByOrNull { it.fileSize.coerceAtLeast(0L) }
-                    GlassSurface(
-                        tier = GlassTier.L1,
+                    com.ed.edqiu.ui.components.ContentSurface(
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1453,8 +1456,7 @@ internal fun LibraryHeaderIconButton(
 
 @Composable
 private fun EmptyLibraryState(onScan: () -> Unit) {
-    GlassSurface(
-        tier = GlassTier.L1,
+    com.ed.edqiu.ui.components.ContentSurface(
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1545,8 +1547,7 @@ private fun GridMediaCard(
         } else 0.6f
     } else null
 
-    GlassSurface(
-        tier = GlassTier.L1,
+    com.ed.edqiu.ui.components.ContentSurface(
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()

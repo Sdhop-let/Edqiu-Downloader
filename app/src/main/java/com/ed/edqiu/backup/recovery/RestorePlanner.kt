@@ -20,6 +20,12 @@ import java.io.File
  */
 object RestorePlanner {
 
+    /** Only simple Android SharedPreferences XML basenames may be restored. */
+    fun isSafePrefsFileName(name: String): Boolean =
+        name.length in 5..255 && name.endsWith(".xml", ignoreCase = true) &&
+            name == File(name).name && !name.contains('/') && !name.contains('\\') &&
+            name != ".xml" && name.none { it.code < 0x20 || it == ':' }
+
     /** 本地文件现状快照（exists + lastModified + 内容 sha256）。 */
     data class LocalFileState(
         val exists: Boolean,

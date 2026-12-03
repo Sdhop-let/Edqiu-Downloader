@@ -1,10 +1,28 @@
-﻿package com.ed.edqiu.ui.screens
+package com.ed.edqiu.ui.screens
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaLibraryAutoScanCoordinatorTest {
+
+    @Test
+    fun downstreamRejectedRequestReleasesCoordinatorForRetry() {
+        val coordinator = MediaLibraryAutoScanCoordinator()
+        var accepted = coordinator.requestScan { false }
+        assertFalse(accepted)
+        assertFalse(coordinator.isScanning)
+
+        var finish: (() -> Unit)? = null
+        accepted = coordinator.requestScan { onComplete ->
+            finish = onComplete
+            true
+        }
+        assertTrue(accepted)
+        assertTrue(coordinator.isScanning)
+        finish?.invoke()
+        assertFalse(coordinator.isScanning)
+    }
 
     @Test
     fun blocksDuplicateScansUntilCurrentScanCompletes() {
@@ -16,11 +34,13 @@ class MediaLibraryAutoScanCoordinatorTest {
             coordinator.requestScan { onComplete ->
                 scanCount++
                 finishScan = onComplete
+                true
             }
         )
         assertFalse(
             coordinator.requestScan {
                 scanCount++
+                false
             }
         )
 
@@ -30,6 +50,7 @@ class MediaLibraryAutoScanCoordinatorTest {
             coordinator.requestScan { onComplete ->
                 scanCount++
                 onComplete()
+                true
             }
         )
         assertFalse(coordinator.isScanning)

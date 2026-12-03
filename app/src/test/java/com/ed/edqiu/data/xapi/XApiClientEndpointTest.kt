@@ -77,22 +77,63 @@ class XApiClientEndpointTest {
         assertEquals("https://public.api.bsky.app", XApiClient.validBskyEndpoint(json.optString("bskyEndpoint")))
     }
 
-    @Test fun validWebdavPresetsAcceptsWellFormedOverrides() {
+    @Test fun validWebdavPresetsAcceptsCompleteCloudOwnedProviderList() {
         val raw = org.json.JSONArray(
             """
             [
-              {"id": "123pan", "serverUrlTemplate": "https://webdav-{账号ID}.pd1.123pan.cn/webdav"},
-              {"id": "jianguoyun", "name": "坚果云", "description": "服务商口径更新后的说明文案"}
+              {"id":"alipan_cd2","name":"阿里云盘（经 CloudDrive2）","serverUrlTemplate":"http://<内网IP>:19798/dav","remotePathTemplate":"/阿里/Edqiu","description":"先在 CloudDrive2 挂载","needsMembership":false},
+              {"id":"jianguoyun","name":"坚果云","serverUrlTemplate":"https://dav.jianguoyun.com/dav/","remotePathTemplate":"/Edqiu","description":"使用应用密码","needsMembership":false}
             ]
             """.trimIndent()
         )
-        val out = checkNotNull(XApiClient.validWebdavPresets(raw)) { "合法覆盖集应通过" }
+        val out = checkNotNull(XApiClient.validWebdavPresets(raw)) { "完整云控列表应通过" }
         assertEquals(2, out.size)
-        assertEquals("123pan", out[0].id)
-        assertEquals("https://webdav-{账号ID}.pd1.123pan.cn/webdav", out[0].serverUrlTemplate)
-        assertNull(out[0].description)
+        assertEquals("alipan_cd2", out[0].id)
+        assertEquals("/阿里/Edqiu", out[0].remotePathTemplate)
         assertEquals("坚果云", out[1].name)
-        assertNull(out[1].serverUrlTemplate)
+        assertEquals("https://dav.jianguoyun.com/dav/", out[1].serverUrlTemplate)
+    }
+
+    @Test fun validWebdavPresetsAcceptsCloudCreatedProvidersAndExtendedFields() {
+        val raw = JSONArray(
+            """
+            [
+              {"id":"alipan_cd2","name":"阿里云盘（经 CloudDrive2）","serverUrlTemplate":"http://<内网IP>:19798/dav","remotePathTemplate":"/阿里云盘/Edqiu","description":"先在 CloudDrive2 挂载阿里云盘。","needsMembership":false},
+              {"id":"jianguoyun","name":"坚果云","serverUrlTemplate":"https://dav.jianguoyun.com/dav/","remotePathTemplate":"/Edqiu","description":"使用第三方应用密码","needsMembership":true}
+            ]
+            """.trimIndent()
+        )
+        val out = checkNotNull(XApiClient.validWebdavPresets(raw))
+        assertEquals(2, out.size)
+        assertEquals("/阿里云盘/Edqiu", out[0].remotePathTemplate)
+        assertEquals(false, out[0].needsMembership)
+        assertEquals(true, out[1].needsMembership)
+    }
+
+    @Test fun validWebdavPresetsRejectsIncompleteCloudRecordAndReservedCustomId() {
+        assertNull(XApiClient.validWebdavPresets(JSONArray("""[{"id":"new_drive","name":"新网盘"}]""")))
+        assertNull(XApiClient.validWebdavPresets(JSONArray("""[{"id":"custom","name":"覆盖自定义","serverUrlTemplate":"https://example.com/dav"}]""")))
+    }
+
+    @Test fun validWebdavPresetsAllowsExplicitEmptyListToClearCloudProviders() {
+        assertEquals(0, XApiClient.validWebdavPresets(JSONArray())?.size)
+    }
+
+    @Test fun validWebdavPresetsRejectsDuplicateIds() {
+        assertNull(XApiClient.validWebdavPresets(JSONArray("""[{"id":"new_drive","name":"A","serverUrlTemplate":"https://a.example"},{"id":"new_drive","name":"B","serverUrlTemplate":"https://b.example"}]""")))
+    }
+
+    @Test fun webdavCloudMergeAddsProviderAndKeepsCustomLast() {
+        val override = checkNotNull(XApiClient.validWebdavPresets(
+            JSONArray("""[{"id":"alipan_cd2","name":"阿里云盘（经 CD2）","serverUrlTemplate":"http://<内网IP>:19798/dav","remotePathTemplate":"/阿里","description":"挂载后连接","needsMembership":false}]""")
+        )).single()
+        val providers = com.ed.edqiu.ui.screens.webDavProvidersWithCloud(listOf(override))
+        assertEquals(2, providers.size)
+        assertEquals("阿里云盘（经 CD2）", providers[0].name)
+        assertEquals("/阿里", providers[0].remotePathTemplate)
+        assertEquals("custom", providers.last().id)
+        assertTrue(providers.none { it.id == "123pan" })
+        assertEquals(listOf("custom"), com.ed.edqiu.ui.screens.webDavProvidersWithCloud(emptyList()).map { it.id })
     }
 
     @Test fun validWebdavPresetsRejectsMalformed() {
@@ -102,11 +143,8 @@ class XApiClientEndpointTest {
             """[{"id": "123pan", "serverUrlTemplate": "https://x.com  空格"}]""", // 含空白
             """[{"id": "123pan", "name": ""}]""",                            // name 显式空串
             """[{"no_id": true}]""",
-            """[]""",
-            """[{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}, {"id": "e"}, {"id": "f"}]""" // 超过 20 条的一半不对——此例 6 条合法
         )
-        // 逐例校验（最后一个 6 条是合法的，排除在外）
-        cases.dropLast(1).forEach { body ->
+        cases.forEach { body ->
             try {
                 XApiClient.validWebdavPresets(org.json.JSONArray(body))
                 error("应拒绝: $body")
@@ -114,11 +152,7 @@ class XApiClientEndpointTest {
                 assertTrue(expected is IllegalArgumentException || expected is IllegalStateException)
             }
         }
-        // 6 条合法覆盖应通过
-        assertEquals(
-            6,
-            XApiClient.validWebdavPresets(org.json.JSONArray(cases.last()))?.size
-        )
+        assertEquals(0, XApiClient.validWebdavPresets(JSONArray())?.size)
     }
 
     @Test fun validAnnouncementsAcceptsWellFormed() {

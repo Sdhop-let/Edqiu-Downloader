@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.ui.player
+package com.ed.edqiu.ui.player
 
 import com.ed.edqiu.ui.util.pressableNoRipple
 import androidx.compose.animation.AnimatedVisibility
@@ -62,6 +62,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -155,11 +158,16 @@ fun GlassPlayerControls(
                     interactionSource = sliderInteraction,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(18.dp),
+                        // Keep the visual track slim while providing a comfortable vertical touch target.
+                        .height(48.dp)
+                        .semantics {
+                            contentDescription = "播放进度"
+                            stateDescription = "$positionText / $durationText"
+                        },
                     thumb = {
                         Box(
                             modifier = Modifier
-                                .size(4.dp)
+                                .size(8.dp)
                                 .graphicsLayer {
                                     scaleX = thumbScale
                                     scaleY = thumbScale

@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.ui.screens
+package com.ed.edqiu.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -80,7 +80,7 @@ fun DownloadScreen(
     val activeCount = state.tasks.count { it.isActive }
     val completedCount = state.tasks.count { it.status == DownloadStatus.COMPLETED }
     val failedCount = state.tasks.count { it.status == DownloadStatus.FAILED || it.status == DownloadStatus.CANCELLED }
-    val scanWithFeedback = {
+    val scanWithFeedback: () -> Unit = {
         historyViewModel.scanLocalVideos {
             onFeedback?.invoke(com.ed.edqiu.ui.components.FeedbackKind.NEUTRAL, "媒体库扫描完成")
         }
@@ -193,9 +193,8 @@ private fun DownloadHeader(
             }
         }
 
-        // L1 玻璃统计卡
-        GlassSurface(
-            tier = GlassTier.L1,
+        // Download counts are content; keep the data plane calm and reserve glass for controls.
+        com.ed.edqiu.ui.components.ContentSurface(
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -251,8 +250,7 @@ private fun DownloadActions(onScan: () -> Unit, onClearCompleted: () -> Unit) {
 
 @Composable
 private fun EmptyDownloadState(onScan: () -> Unit) {
-    GlassSurface(
-        tier = GlassTier.L1,
+    com.ed.edqiu.ui.components.ContentSurface(
         shape = RoundedCornerShape(22.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -294,8 +292,7 @@ private fun DownloadTaskCard(
     onRemove: () -> Unit,
     onPlay: () -> Unit
 ) {
-    GlassSurface(
-        tier = GlassTier.L1,
+    com.ed.edqiu.ui.components.ContentSurface(
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier.fillMaxWidth()
     ) {

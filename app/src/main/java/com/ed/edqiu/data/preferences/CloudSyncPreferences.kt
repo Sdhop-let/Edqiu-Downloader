@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.data.preferences
+package com.ed.edqiu.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -62,6 +62,8 @@ class CloudSyncPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("cloud_sync", Context.MODE_PRIVATE)
 
+    private val mediaSyncKeyStore = MediaSyncKeyStore(context)
+
     private val secrets = SecretBox(
         prefs = prefs,
         keyAlias = "edqiu_cloud_sync_key",
@@ -74,6 +76,8 @@ class CloudSyncPreferences(context: Context) {
         private const val KEY_AUTO_BACKUP = "auto_backup_enabled"
         private const val KEY_AUTO_BACKUP_DAYS = "auto_backup_days"
         private const val KEY_ALLOW_INSECURE_TLS = "allow_insecure_tls"
+        private const val KEY_MEDIA_ENCRYPTION_ENABLED = "media_sync_encryption_enabled"
+        private const val KEY_MEDIA_ENCRYPTION_ENVELOPE = "media_sync_key_envelope_v1"
         private const val KEY_SYNC_SMALL_FIRST = "sync_small_first"
         private const val KEY_LAST_SYNC = "last_sync_time"
         private const val KEY_SYNC_COUNT = "sync_file_count"
@@ -130,6 +134,26 @@ class CloudSyncPreferences(context: Context) {
     var allowInsecureTls: Boolean
         get() = prefs.getBoolean(KEY_ALLOW_INSECURE_TLS, false)
         set(value) = prefs.edit().putBoolean(KEY_ALLOW_INSECURE_TLS, value).apply()
+
+    /** Encryption switch is opt-in until encrypted index and migration rollout are complete. */
+    var mediaSyncEncryptionEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MEDIA_ENCRYPTION_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_MEDIA_ENCRYPTION_ENABLED, value).apply()
+
+    /** Device-local master key wrapper; the recovery passphrase itself is never persisted. */
+    fun mediaSyncKeyStore(): MediaSyncKeyStore = mediaSyncKeyStore
+
+    /** Portable envelope is already passphrase-encrypted; contains no plaintext recovery secret. */
+    fun mediaSyncKeyEnvelope(): ByteArray? = prefs.getString(KEY_MEDIA_ENCRYPTION_ENVELOPE, null)
+        ?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }.getOrNull() }
+
+    fun saveMediaSyncKeyEnvelope(envelope: ByteArray) {
+        require(envelope.isNotEmpty())
+        prefs.edit().putString(
+            KEY_MEDIA_ENCRYPTION_ENVELOPE,
+            android.util.Base64.encodeToString(envelope, android.util.Base64.NO_WRAP),
+        ).apply()
+    }
 
     /**
      * 上传队列「小文件优先」排序（2026-10）：true = 小文件先传（快速清队列、

@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.viewmodel
+package com.ed.edqiu.viewmodel
 
 import android.app.Application
 import android.util.Log
@@ -76,9 +76,11 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
     // 媒体库侧的 MediaLibraryAutoScanCoordinator 只护媒体库自己
     private val scanInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    fun scanLocalVideos(onComplete: (String) -> Unit = {}) {
-        if (!scanInFlight.compareAndSet(false, true)) return
+    /** @return true if this caller acquired the scan slot; false means another scan is active. */
+    fun scanLocalVideos(onComplete: (String) -> Unit = {}): Boolean {
+        if (!scanInFlight.compareAndSet(false, true)) return false
         viewModelScope.launch {
+            var resultMessage = "媒体库扫描已结束"
             try {
                 withContext(Dispatchers.IO) {
                     DirectoryScanner.scanAndRebuildHistory(getApplication())
@@ -88,11 +90,14 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
                         com.ed.edqiu.service.PublishedAtBackfiller.backfillAfterScan(getApplication())
                     }
                 }
-                onComplete("已检索当前存储目录下的视频和图片文件")
+                resultMessage = "已检索当前存储目录下的视频和图片文件"
             } finally {
                 scanInFlight.set(false)
+                // Always release callers' scan coordinators, including cancellation and failure paths.
+                runCatching { onComplete(resultMessage) }
             }
         }
+        return true
     }
 
     /** 进入媒体库时触发一轮发布时间补拉（内部节流，与扫描通道独立）。 */

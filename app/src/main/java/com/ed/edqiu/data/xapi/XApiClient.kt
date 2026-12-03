@@ -502,7 +502,9 @@ object XApiClient {
                 val e = JSONObject().put("id", o.id)
                 o.name?.let { e.put("name", it) }
                 o.serverUrlTemplate?.let { e.put("serverUrlTemplate", it) }
+                o.remotePathTemplate?.let { e.put("remotePathTemplate", it) }
                 o.description?.let { e.put("description", it) }
+                o.needsMembership?.let { e.put("needsMembership", it) }
                 arr.put(e)
             }
             prefs().edit().putString("webdavPresets", arr.toString()).apply()
@@ -851,15 +853,16 @@ object XApiClient {
     // ==================== 云控：WebDAV 预设覆盖 + 公告（2026-11-21） ====================
 
     /**
-     * WebDAV 预设云控覆盖条目：按 [com.ed.edqiu.ui.screens.WebDavProvider.id] 对齐，
-     * 提供的字段覆盖内置预设（name/serverUrlTemplate/description，均可选）。
-     * 未知 id 由合并层忽略——清单不能凭空创造新服务商（无图标/无历史文案）。
+     * 单条云控 WebDAV 服务商配置。完整清单为唯一服务商来源；每条必须提供名称与 URL 模板，
+     * 仅作为表单模板，不执行云端代码。自定义入口由客户端本地固定提供。
      */
     data class CloudWebDavOverride(
         val id: String,
         val name: String?,
         val serverUrlTemplate: String?,
+        val remotePathTemplate: String?,
         val description: String?,
+        val needsMembership: Boolean?,
     )
 
     /** 应用内公告条目：收件箱顶部一次性胶囊展示。 */
@@ -874,32 +877,45 @@ object XApiClient {
     )
 
     /**
-     * webdavPresets 白名单校验（纯函数，可单测）：id 形态 `^[a-z0-9_]{1,32}$`；
-     * serverUrlTemplate 须为 scheme:// 形态且无空白/引号（允许 {账号ID}/<内网IP> 类占位符
-     * 与中文——CloudDrive2 内网 IP 模板即含中文）；description ≤600 字。整批 ≤20 条。
-     * 任何一条非法 → 整体 null（保留原值，防部分写入造成状态分裂）。
+     * webdavPresets 完整列表白名单校验：id `^[a-z0-9_]{1,32}$`（不允许 custom）；
+     * 每条必须有 name ≤20 与 HTTP(S) server template ≤180，无空白/引号（允许说明占位符）；
+     * remote path ≤200，description ≤600，membership 为 bool。最多 20 条，允许空数组清空云控列表。
+     * 任一非法则整批拒绝，防止部分应用导致设置表单状态分裂。
      */
     internal fun validWebdavPresets(raw: org.json.JSONArray?): List<CloudWebDavOverride>? {
         raw ?: return null
-        if (raw.length() == 0) return null
+        // An explicitly empty array clears all cloud-managed providers; the UI still provides the
+        // local manual/custom entry. A missing field leaves the cached list untouched.
+        if (raw.length() == 0) return emptyList()
         if (raw.length() > 20) return null
         val idShape = Regex("^[a-z0-9_]{1,32}$")
         val tplShape = Regex("^https?://[^\\s\"']{1,180}$")
         val out = mutableListOf<CloudWebDavOverride>()
+        val seenIds = mutableSetOf<String>()
         for (i in 0 until raw.length()) {
             val o = raw.optJSONObject(i) ?: return null
             val id = o.optString("id").trim()
-            if (!idShape.matches(id)) return null
+            if (!idShape.matches(id) || !seenIds.add(id)) return null
             val name = if (o.has("name")) {
                 o.optString("name").trim().takeIf { it.isNotEmpty() && it.length <= 20 } ?: return null
             } else null
             val tpl = if (o.has("serverUrlTemplate")) {
                 o.optString("serverUrlTemplate").trim().takeIf { tplShape.matches(it) } ?: return null
             } else null
+            val remotePath = if (o.has("remotePathTemplate")) {
+                o.optString("remotePathTemplate").takeIf { it.length <= 200 && !it.contains('\n') } ?: return null
+            } else null
             val desc = if (o.has("description")) {
                 o.optString("description").takeIf { it.isNotBlank() && it.length <= 600 } ?: return null
             } else null
-            out += CloudWebDavOverride(id, name, tpl, desc)
+            val needsMembership = if (o.has("needsMembership")) {
+                if (o.opt("needsMembership") !is Boolean) return null
+                o.optBoolean("needsMembership")
+            } else false
+            // Each cloud-owned provider is a complete record; there are no hardcoded provider
+            // definitions to inherit fields from. `custom` is a reserved local-only entry.
+            if (id == "custom" || name == null || tpl == null) return null
+            out += CloudWebDavOverride(id, name, tpl, remotePath, desc, needsMembership)
         }
         return out
     }
@@ -1028,8 +1044,8 @@ object XApiClient {
     }.getOrDefault(emptyList())
 
     /**
-     * WebDAV 预设云控覆盖（安全读取，无需 init 装配）：设置页渲染前调用，
-     * 与内置预设按 id 合并（见 WebDavProviderSelector.webDavProvidersWithCloud）。
+     * WebDAV 服务商云控列表（安全读取，无需 init 装配）：这是服务商列表唯一数据源；
+     * 设置页只在其后追加本地的「自定义」入口，不与硬编码预设合并。
      */
     fun webdavPresetsSafe(context: Context?): List<CloudWebDavOverride> = runCatching {
         val raw = context?.applicationContext
@@ -1043,7 +1059,9 @@ object XApiClient {
                 id = id,
                 name = o.optString("name").takeIf { it.isNotBlank() },
                 serverUrlTemplate = o.optString("serverUrlTemplate").takeIf { it.isNotBlank() },
+                remotePathTemplate = o.optString("remotePathTemplate").takeIf { o.has("remotePathTemplate") },
                 description = o.optString("description").takeIf { it.isNotBlank() },
+                needsMembership = if (o.has("needsMembership")) o.optBoolean("needsMembership") else null,
             )
         }
     }.getOrDefault(emptyList())

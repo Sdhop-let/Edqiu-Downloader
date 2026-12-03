@@ -318,6 +318,20 @@ class EncryptedBackupManager(
             )
         }.getOrElse { throw BackupPassphraseException("备份内容解析失败", it) }
 
+        // Reject paths before either conflict planning or file IO; a self-consistent hash does not
+        // make a path from an imported backup safe to use as a destination.
+        require(manifest.entriesOf("prefs").all { RestorePlanner.isSafePrefsFileName(it.relativePath) }) {
+            "备份包含非法偏好文件路径"
+        }
+        require(envelope.prefs.all { RestorePlanner.isSafePrefsFileName(it.relativePath) }) {
+            "备份包含非法偏好文件路径"
+        }
+        val manifestPrefNames = manifest.entriesOf("prefs").map { it.relativePath }
+        val envelopePrefNames = envelope.prefs.map { it.relativePath }
+        require(manifestPrefNames.size == manifestPrefNames.toSet().size &&
+            envelopePrefNames.size == envelopePrefNames.toSet().size &&
+            manifestPrefNames.toSet() == envelopePrefNames.toSet()
+        ) { "备份 Manifest 与偏好文件清单不一致或存在重复路径" }
         // 哈希复核（db/prefs 实体条目）
         verifyEntry(manifest, "xinvox-backup.json", "db", envelope.dbJson.toByteArray(Charsets.UTF_8))
         envelope.prefs.forEach { pref ->
@@ -349,6 +363,7 @@ class EncryptedBackupManager(
     ): RestorePlanner.RestorePlan = withContext(Dispatchers.IO) {
         val sharedPrefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
         val localPrefs = verified.manifest.entriesOf("prefs").associate { entry ->
+            requireSafePrefsPath(sharedPrefsDir, entry.relativePath)
             val local = File(sharedPrefsDir, entry.relativePath)
             entry.relativePath to RestorePlanner.LocalFileState(
                 exists = local.exists(),
@@ -392,6 +407,7 @@ class EncryptedBackupManager(
         runCatching {
             var prefsApplied = 0
             var conflictCopied = 0
+            var trashed = 0
 
             // ① 现库 .bak（回滚锚点；Room 连接打开中为尽力而为的安全网）
             val bakFile = copyDatabaseToBak()
@@ -418,6 +434,7 @@ class EncryptedBackupManager(
                             is RestorePlanner.RestorePlan.Action.Add -> action.entry
                             else -> (action as RestorePlanner.RestorePlan.Action.Update).entry
                         }
+                        requireSafePrefsPath(sharedPrefsDir, entry.relativePath)
                         val pref = verified.envelope.prefs.firstOrNull { it.relativePath == entry.relativePath }
                             ?: continue
                         applyPrefsFile(sharedPrefsDir, entry.relativePath, pref.content)
@@ -425,6 +442,7 @@ class EncryptedBackupManager(
                     }
                     is RestorePlanner.RestorePlan.Action.ReplaceWithConflictCopy -> {
                         val entry = action.entry
+                        requireSafePrefsPath(sharedPrefsDir, entry.relativePath)
                         val pref = verified.envelope.prefs.firstOrNull { it.relativePath == entry.relativePath }
                             ?: continue
                         if (conflictCopyEnabled) {
@@ -442,7 +460,7 @@ class EncryptedBackupManager(
                         applyPrefsFile(sharedPrefsDir, entry.relativePath, pref.content)
                         prefsApplied++
                     }
-                    is RestorePlanner.RestorePlan.Action.Trash -> trashMedia(action)
+                    is RestorePlanner.RestorePlan.Action.Trash -> if (trashMedia(action)) trashed++
                 }
             }
 
@@ -451,16 +469,28 @@ class EncryptedBackupManager(
                 dbMode = dbMode.name,
                 prefsApplied = prefsApplied,
                 prefsConflictCopied = conflictCopied,
-                trashed = plan.tombstoneCount,
+                trashed = trashed,
                 backupFile = bakFile,
             )
         }
     }
 
     /** prefs XML 原子落位：tmp 写 → rename（目标存在则先移除 rename 语义兼容）。 */
+    private fun requireSafePrefsPath(sharedPrefsDir: File, name: String, allowPart: Boolean = false): File {
+        val prefsName = if (allowPart) name.removeSuffix(".part") else name
+        require(RestorePlanner.isSafePrefsFileName(prefsName)) { "备份偏好文件路径非法" }
+        val root = sharedPrefsDir.canonicalFile
+        val candidate = File(root, name)
+        val canonical = candidate.canonicalFile
+        require(canonical.parentFile == root && canonical.absolutePath == candidate.absolutePath) {
+            "备份偏好文件路径超出允许目录或指向符号链接"
+        }
+        return canonical
+    }
+
     private fun applyPrefsFile(sharedPrefsDir: File, name: String, content: String) {
-        val target = File(sharedPrefsDir, name)
-        val tmp = File(sharedPrefsDir, "$name.part")
+        val target = requireSafePrefsPath(sharedPrefsDir, name)
+        val tmp = requireSafePrefsPath(sharedPrefsDir, "$name.part", allowPart = true)
         tmp.writeText(content, Charsets.UTF_8)
         if (target.exists() && !target.delete()) {
             tmp.delete()
@@ -473,7 +503,7 @@ class EncryptedBackupManager(
     }
 
     /** tombstone 执行：本地文件移入 .trash/（rename 原子）+ 写 deleted_media（30 天可恢复）。 */
-    private suspend fun trashMedia(action: RestorePlanner.RestorePlan.Action.Trash) {
+    private suspend fun trashMedia(action: RestorePlanner.RestorePlan.Action.Trash): Boolean {
         val tombstone = action.tombstone
         val file = action.localFile
         val downloadRoot = remoteRootOf(file)
@@ -481,17 +511,26 @@ class EncryptedBackupManager(
         val target = File(trashDir, file.name.let {
             if (File(trashDir, it).exists()) RestorePlanner.conflictCopyName(it, System.currentTimeMillis()) else it
         })
-        if (!file.renameTo(target)) return // rename 失败不硬删（回收站语义：绝不真删）
-        deletedMediaDao.insert(
-            DeletedMediaEntity(
-                id = tombstone.id,
-                filePath = target.absolutePath,
-                fileName = file.name,
-                fileSize = target.length(),
-                deletedAt = System.currentTimeMillis(),
-                sha256 = tombstone.sha256,
-            ),
-        )
+        if (!file.renameTo(target)) return false // rename 失败不硬删（回收站语义：绝不真删）
+        return try {
+            deletedMediaDao.insert(
+                DeletedMediaEntity(
+                    id = tombstone.id,
+                    filePath = target.absolutePath,
+                    fileName = file.name,
+                    fileSize = target.length(),
+                    deletedAt = System.currentTimeMillis(),
+                    sha256 = tombstone.sha256,
+                ),
+            )
+            true
+        } catch (error: Throwable) {
+            // Compensate the filesystem half of the operation if the Room insert fails.
+            if (!target.renameTo(file)) {
+                runCatching { target.copyTo(file, overwrite = false); target.delete() }
+            }
+            throw error
+        }
     }
 
     /** 恢复前现库复制为 .bak（xinvox.db + -wal/-shm），返回主备份文件（失败返回 null 不阻断）。 */

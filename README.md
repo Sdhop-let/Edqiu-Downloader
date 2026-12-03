@@ -4,24 +4,25 @@
 
 Android 原生（Jetpack Compose）。无广告、无账号、无埋点——数据只存在你自己的手机和网盘里。
 
-[**下载 E-0.1.4**](../../releases/latest)　·　[更新日志](docs/CHANGELOG.md)　·　[架构](docs/ARCHITECTURE.md)　·　[发版流程](docs/release-automation.md)
+[**下载 E-0.1.5**](../../releases/latest)　·　[更新日志](docs/CHANGELOG.md)　·　[架构](docs/ARCHITECTURE.md)　·　[发版流程](docs/release-automation.md)
 
 [![CI](https://img.shields.io/badge/CI-test_+_lint_门禁-2EA043)](.github/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/发版-推送_tag_自动构建-2EA043)](.github/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-F0B429)](LICENSE)
 
-> **E-0.1.4**（versionCode 104，2026-11-29）· Android 13+（API 33）· arm64-v8a · **62 MB**（R8 后）
+> **E-0.1.5**（versionCode 105，2026-12-04）· Android 13+（API 33）· arm64-v8a · **62 MB**（R8 后）
 > 曾用名：XInvox / EsQp / TwitterDownloader（已合并为 Edqiu）；现用正式签名（v1.9.11 起更换），升级路径见[下表](#安装)
 
 ---
 
-## E-0.1.4 亮点
+## E-0.1.5 亮点
 
-- **云控策略面板**——新建 `cloud_config.json`：强制更新开关 / 门槛 / 文案 + 自定义 `flags`，全部在 GitHub 上改文件热更新，无需发版；一旦被客户端拉取即强更权威。
-- **云控触达修复**——清单与云控配置拉取统一「直连/代理 → gh-proxy 镜像」双通道，无代理用户从此也能收到公告与强更门槛。
-- **强更文案动态化**——拦截框版本号不再硬编码，标题/正文支持云端自定义。
+- **WebDAV 服务商完全云控**——设置中的服务商列表由 `x_api_manifest.json` 托管，阿里云盘通过 CloudDrive2/alist 挂载说明接入；本地始终保留自定义 WebDAV。
+- **可选端到端加密媒体同步**——基于恢复口令和分块 AES-GCM 密文对象，默认关闭；旧明文保留，不自动迁移。启用前请先阅读风险与换机说明。
+- **下载完整性与混合媒体修复**——更严格的 Range 校验、X 图视频原序号映射、第三方图片类型推断与敏感 URL 日志脱敏。
+- **核心材质层级调整**——内容卡片让位于内容本身，Liquid Glass 优先用于导航和控制层。
 
-完整说明：[RELEASE_NOTES-E-0.1.4.md](docs/RELEASE_NOTES-E-0.1.4.md)
+完整说明：[RELEASE_NOTES-E-0.1.5.md](docs/RELEASE_NOTES-E-0.1.5.md)
 
 ---
 

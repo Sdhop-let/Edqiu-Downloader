@@ -37,9 +37,8 @@ android {
         // - edge-to-edge 强制（API 35+）：XML 透明系统栏 + enableEdgeToEdge + setDecorFitsSystemWindows(false)，无 opt-out 属性；
         // - 预测性返回（API 36+ 默认启用）：manifest 标志 + 双导航 progress 消费 + 无进度兜底动画；
         // - FGS dataSync 超时（API 35+）：备份前台服务由 WorkManager Result.retry 兜底重启；
-        // - 16KB 内存页：APK 顶层 .so 已实测 0x4000 对齐；但 youtubedl-android 0.18.1 的
-        //   ffmpeg zip 载荷内 libwebp* 等 5 个库仍是 4KB 对齐（libavcodec DT_NEEDED 直接依赖），
-        //   16KB 页设备上 ffmpeg 功能不可用——需升级上游依赖或等待重打包后复测。
+        // - 16KB 内存页：打包载荷内的 5 个 libwebp 系库由 build task 重链修复；assemble
+        //   后扫描 APK 含嵌套 zip 的全部 ELF，任一 p_align < 0x4000 即构建失败。
         targetSdk = 37
         // 2026-11-12 E-0.1.0：版本体系重置（1.x → E-0.x 新纪元）。versionCode 自 100 起，
         // 后续 E-0.1.1 → 101、E-0.1.2 → 102（每小版本 +1）。
@@ -52,8 +51,10 @@ android {
         // AES-256-GCM 加密备份、R8 首开（体积 -48%）、云控 minVersionCode 强制更新 + bearer 加密
         // 2026-11-29 E-0.1.4：云控策略面板 cloud_config.json（forceUpdate 开关/门槛/文案 + flags）
         // + 云控触达修复（gh-proxy 镜像回退，无代理用户可达）+ 强更文案动态化
-        versionCode = 104
-        versionName = "E-0.1.4"
+        // 2026-12-04 E-0.1.5：下载链路完整性/混合媒体序号修复、云控托管 WebDAV 服务商、
+        // 可选分块认证加密媒体同步（默认关闭，首次发布需遵循说明完成真机/多设备验收）。
+        versionCode = 105
+        versionName = "E-0.1.5"
 
         // 2026-09-15：只保留 arm64-v8a（Android 16/17 手机端均为 arm64），APK 从 225.9MB 降至约 80MB；
         // ffmpeg/yt-dlp 功能完整保留，x86 系模拟器不再支持

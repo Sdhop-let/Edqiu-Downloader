@@ -16,7 +16,7 @@
 - **拉取通道**（2026-11-29 触达修复）：① 直连 / 用户代理 → ② gh-proxy.com 镜像前缀自动回退。
   此前只走代理通道，无代理用户收不到任何云控；修复后无代理国内直连也可达。
 - **安全约定**：所有字段白名单形状校验，非法值整体拒绝、保留原值（垃圾值不落盘）；
-  镜像通道响应同过校验；公开仓库被篡改的最坏影响 = 云控不生效，不会注入任意行为。
+  镜像通道响应同过校验。WebDAV 服务商列表仅取自 `x_api_manifest.json` 的 `webdavPresets`，不是客户端内置网盘预设；清单数组为空时仅显示本地“自定义”入口。云控条目只填充表单模板、不执行代码；由于它能指定服务端地址，维护者须核验并固定经信任的域名，用户保存凭证前也须确认地址。
 
 ## 2. cloud_config.json（强更 + flags）schema
 
@@ -43,6 +43,7 @@
 | `forceUpdate.minVersionCode` | 0..999_999，缺省 0 | 越界 → 整块拒绝 |
 | `forceUpdate.title` / `message` | 可选，≤40 / ≤300 字，空白视为未提供 | 超长 → 整块拒绝 |
 | `flags` | key `^[a-z][A-Za-z0-9_]{0,47}$`；value 仅 bool / 整数 / string(≤200)；≤50 条 | 任一非法 → 整体拒绝 |
+| `webdavPresets`（`x_api_manifest.json`） | 设置页服务商列表唯一来源；最多 20 条完整记录；id `^[a-z0-9_]{1,32}$`（保留字 `custom` 禁止下发）；每条 name ≤20、HTTP(S) serverUrlTemplate ≤180 必填；remotePathTemplate ≤200、description ≤600、needsMembership 为 bool | 任一非法 → 整批拒绝并保留旧缓存；显式 `[]` 清空全部云端服务商，仅保留客户端本地“自定义”入口；仅呈现表单模板，不执行远端代码 |
 
 **生效语义（重要）**：`cloud_config.json` 一旦被客户端成功拉取（`cloudConfigAt > 0`），
 强更策略**以本文件为权威**；旧清单 `minVersionCode` 只对"从未拉到过本文件"的存量客户端（E-0.1.3 及更早）生效。

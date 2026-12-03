@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.downloader
+package com.ed.edqiu.downloader
 
 import android.content.Context
 import android.os.Environment
@@ -103,9 +103,8 @@ class InternalMediaDownloader(private val context: Context) {
             // 图 A 重复两份、图 B 永久缺失且推文标成功）。Pair(原列表 0 基序号, item)：
             // 文件名/sidecar/任务 id/清单键全部与直连口径对齐。
             val media = allMedia
-                .withIndex()
-                .filter { (_, item) -> !skipVideos || item.kind == "image" }
-                .map { (i, item) -> i to item }
+                .filter { !skipVideos || it.kind == "image" }
+                .map { it.postMediaIndex to it }
             if (media.isEmpty()) error("推文中没有可下载的视频或图片")
 
             val manifest = TweetMediaManifest(File(context.filesDir, "download-manifests"))
@@ -399,7 +398,7 @@ class InternalMediaDownloader(private val context: Context) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            EdqiuLog.w(TAG, "视频格式探测失败，保留渐进源: $url", e)
+            EdqiuLog.w(TAG, "视频格式探测失败，保留渐进源: ${safeMediaUrlForLog(url)}", e)
             emptyList()
         } finally {
             cookieFile?.let { runCatching { File(it).delete() } }
@@ -466,20 +465,26 @@ class InternalMediaDownloader(private val context: Context) {
      * 其他引擎产物误配成本媒体）。
      */
     private fun findYtdlpProduct(outputDir: File, uploader: String, tweetId: String, mediaIndex: Int): File? {
-        var idx = mediaIndex
-        repeat(3) {
-            val candidate = File(outputDir, sanitize("${uploader}_${tweetId}_${idx}_video_best.mp4"))
-            val sidecar = File(candidate.absolutePath + META_SUFFIX)
-            if (candidate.isFile && candidate.length() > 0L && sidecar.isFile) {
-                val matched = runCatching {
-                    val meta = JSONObject(sidecar.readText())
-                    meta.optString("tweetId") == tweetId &&
-                        meta.optInt("mediaIndex", -1) == mediaIndex &&
-                        meta.optString("formatId") == "ytdlp"
-                }.getOrDefault(false)
-                if (matched) return candidate
+        // The orchestrator YtdlpEngine has no author resolver and stores `unknown`; the inline
+        // HLS fallback knows the uploader. Search both canonical naming variants, but trust the
+        // sidecar's tweetId + mediaIndex + engine identity before reusing any file.
+        val uploaderCandidates = listOf(uploader, "unknown").distinct()
+        for (candidateUploader in uploaderCandidates) {
+            var idx = mediaIndex
+            repeat(3) {
+                val candidate = File(outputDir, sanitize("${candidateUploader}_${tweetId}_${idx}_video_best.mp4"))
+                val sidecar = File(candidate.absolutePath + META_SUFFIX)
+                if (candidate.isFile && candidate.length() > 0L && sidecar.isFile) {
+                    val matched = runCatching {
+                        val meta = JSONObject(sidecar.readText())
+                        meta.optString("tweetId") == tweetId &&
+                            meta.optInt("mediaIndex", -1) == mediaIndex &&
+                            meta.optString("formatId") == "ytdlp"
+                    }.getOrDefault(false)
+                    if (matched) return candidate
+                }
+                idx++
             }
-            idx++
         }
         return null
     }
@@ -490,19 +495,29 @@ class InternalMediaDownloader(private val context: Context) {
             .optString("quality").takeIf { it.isNotBlank() }
     }.getOrNull()
 
-    private fun extractMedia(tweet: JSONObject): List<MediaItem> {
-        val mediaObject = tweet.optJSONObject("media") ?: JSONObject()
-        val candidates = buildList {
-            addAll(mediaObject.optObjects("videos"))
-            addAll(mediaObject.optObjects("photos"))
-            addAll(mediaObject.optObjects("images"))
-            addAll(mediaObject.optObjects("all"))
-            addAll(tweet.optObjects("media_extended"))
-            tweet.optJSONObject("extended_entities")?.let { addAll(it.optObjects("media")) }
-            tweet.optJSONObject("entities")?.let { addAll(it.optObjects("media")) }
+    /** Best-effort canonical media indices for the video-only yt-dlp adapter. */
+    internal suspend fun videoMediaIndicesForYtdlp(rawUrl: String, proxy: ProxySettings?): List<Int> =
+        withContext(Dispatchers.IO) {
+            try {
+                val tweetId = TweetIdExtractor.fromUrl(rawUrl) ?: return@withContext emptyList()
+                val tweet = fetchTweetJson(tweetId, proxy).optJSONObject("tweet")
+                    ?: return@withContext emptyList()
+                extractMedia(tweet)
+                    .filter { it.kind == "video" }
+                    .map { it.postMediaIndex + 1 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
+
+    private fun extractMedia(tweet: JSONObject): List<MediaItem> {
+        // FXTwitter `media.all` is the canonical post order (images and videos interleaved).
+        // Using videos/photos arrays first reorders mixed posts and shifts image/video mediaIndex.
+        val candidates = canonicalPostMediaItems(tweet)
         val seen = mutableSetOf<String>()
-        return candidates.mapNotNull { item ->
+        return candidates.withIndex().mapNotNull { (canonicalIndex, item) ->
             val type = item.optString("type", item.optString("media_type"))
             val variants = item.optJSONArray("variants")
                 ?: item.optJSONObject("video_info")?.optJSONArray("variants")
@@ -530,7 +545,8 @@ class InternalMediaDownloader(private val context: Context) {
                     height = bestVideo?.optInt("height", 0)?.takeIf { it > 0 }
                         ?: videoDimensions(videoUrl)?.second ?: item.optInt("height", 0),
                     fps = bestVideo?.optDouble("fps", 0.0)?.takeIf { it.isFinite() && it > 0 }
-                        ?: item.optDouble("fps", 0.0).takeIf { it.isFinite() } ?: 0.0
+                        ?: item.optDouble("fps", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    postMediaIndex = canonicalIndex
                 )
             }
 
@@ -546,7 +562,8 @@ class InternalMediaDownloader(private val context: Context) {
                     thumbnail = imageUrl,
                     ext = inferImageExtension(imageUrl),
                     quality = "original",
-                    kind = "image"
+                    kind = "image",
+                    postMediaIndex = canonicalIndex
                 )
             }
             null
@@ -567,16 +584,17 @@ class InternalMediaDownloader(private val context: Context) {
         if (dir != null && dir.usableSpace < MIN_FREE_SPACE_BYTES) {
             error("存储空间不足（剩余不足 64MB），请清理存储后重试")
         }
-        // 旧版整文件 .part（升级前遗留）：按原单流续传逻辑收尾，保持兼容
+        val totalBytes = probeRemoteSize(url, proxy)
+        // 旧版整文件 .part（升级前遗留）：按原单流续传逻辑收尾，保持兼容；传探测到的
+        // 总长以便 chunked/未知 Content-Length 响应也能做最终完整性核对。
         if (File(dir, target.name + ".part").exists()) {
-            downloadSingleStream(url, target, proxy, taskId)
+            downloadSingleStream(url, target, proxy, taskId, totalBytes)
             return
         }
-        val totalBytes = probeRemoteSize(url, proxy)
         if (totalBytes != null && totalBytes >= SPLIT_MIN_BYTES) {
             downloadParallel(url, target, proxy, taskId, totalBytes)
         } else {
-            downloadSingleStream(url, target, proxy, taskId)
+            downloadSingleStream(url, target, proxy, taskId, totalBytes)
         }
     }
 
@@ -591,6 +609,8 @@ class InternalMediaDownloader(private val context: Context) {
         }
         connection.requestMethod = "GET"
         connection.setRequestProperty("User-Agent", "Edqiu/1.0")
+        // Range offsets are defined over representation bytes; avoid transparent gzip changing them.
+        connection.setRequestProperty("Accept-Encoding", "identity")
         connection.connectTimeout = 15_000
         connection.readTimeout = 30_000
         connection.instanceFollowRedirects = true
@@ -607,22 +627,19 @@ class InternalMediaDownloader(private val context: Context) {
         return try {
             connection.setRequestProperty("Range", "bytes=0-0")
             when (connection.responseCode) {
-                HttpURLConnection.HTTP_PARTIAL ->
-                    parseContentRangeTotal(connection.getHeaderField("Content-Range"))
+                HttpURLConnection.HTTP_PARTIAL -> {
+                    val range = parseHttpContentRange(connection.getHeaderField("Content-Range"))
+                    range?.takeIf { it.start == 0L && it.endInclusive == 0L }?.total
+                }
+                HttpURLConnection.HTTP_OK -> connection.contentLengthLong.takeIf { it > 0L }
                 else -> null
             }
         } catch (e: Exception) {
-            EdqiuLog.w(TAG, "Range 探测失败，降级单流下载：$url", e)
+            EdqiuLog.w(TAG, "Range 探测失败，降级单流下载：${safeMediaUrlForLog(url)}", e)
             null
         } finally {
             connection.disconnect()
         }
-    }
-
-    /** 从 Content-Range 头（"bytes 0-0/12345"）解析总大小；未知（`*`）或非法返回 null。 */
-    private fun parseContentRangeTotal(header: String?): Long? {
-        if (header == null) return null
-        return header.substringAfterLast('/', "").trim().toLongOrNull()?.takeIf { it > 0 }
     }
 
     /**
@@ -786,6 +803,19 @@ class InternalMediaDownloader(private val context: Context) {
                     if (code != HttpURLConnection.HTTP_PARTIAL) {
                         error("分段下载段响应 HTTP $code（必须 206）")
                     }
+                    val expectedStart = segStart + resumed
+                    val responseLength = connection.contentLengthLong
+                    if (!isExpectedContentRange(
+                            connection.getHeaderField("Content-Range"),
+                            expectedStart,
+                            segEnd,
+                            totalBytes,
+                            responseLength,
+                        )
+                    ) {
+                        segFile.delete()
+                        error("分段下载 Content-Range/Length 与请求范围不一致")
+                    }
                     connection.inputStream.use { raw ->
                         java.io.BufferedInputStream(raw, 128 * 1024).use { input ->
                             java.io.FileOutputStream(segFile, true).use { output ->
@@ -841,7 +871,13 @@ class InternalMediaDownloader(private val context: Context) {
     }
 
     /** 单流下载（原逻辑保留）：64KB 缓冲 + 整文件 .part 断点续传 + 2 次重试 + 200 降级全量重下。 */
-    private fun downloadSingleStream(url: String, target: File, proxy: ProxySettings?, taskId: String?) {
+    private fun downloadSingleStream(
+        url: String,
+        target: File,
+        proxy: ProxySettings?,
+        taskId: String?,
+        expectedTotalBytes: Long? = null,
+    ) {
         val part = File(target.parentFile, target.name + ".part")
         val maxAttempts = 2
         var lastError: Throwable? = null
@@ -866,8 +902,36 @@ class InternalMediaDownloader(private val context: Context) {
                     if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
                         error("HTTP $code 下载失败")
                     }
-                    val contentLength = connection.contentLengthLong.takeIf { it > 0 } ?: -1L
+                    val contentLength = connection.contentLengthLong
                     val startOffset = if (appending) resumedBytes else 0L
+                    var totalLength = expectedTotalBytes?.takeIf { it > 0L }
+                    if (code == HttpURLConnection.HTTP_PARTIAL) {
+                        val range = parseHttpContentRange(connection.getHeaderField("Content-Range"))
+                            ?: error("断点续传响应 Content-Range 缺失或无效")
+                        if (!isExpectedContentRange(
+                                connection.getHeaderField("Content-Range"),
+                                startOffset,
+                                range.total - 1L,
+                                range.total,
+                                contentLength,
+                            )
+                        ) {
+                            error("断点续传 Content-Range/Length 与请求偏移不一致")
+                        }
+                        if (totalLength != null && totalLength != range.total) {
+                            error("断点续传远端总长度发生变化（${range.total} != $totalLength）")
+                        }
+                        totalLength = range.total
+                    }
+                    val knownTotalLength = totalLength
+                    if (contentLength >= 0L && knownTotalLength != null && contentLength != knownTotalLength - startOffset) {
+                        error("下载响应长度与远端文件总长不一致")
+                    }
+                    if (knownTotalLength == null && contentLength <= 0L) {
+                        // A chunked/unknown-size EOF cannot distinguish a complete media object from
+                        // a cleanly truncated response. Refuse to promote the partial file as success.
+                        error("服务器未提供可验证的媒体长度；拒绝将未核验文件标记为下载完成")
+                    }
                     var written = startOffset
                     var lastReport = 0L
                     connection.inputStream.use { raw ->
@@ -895,8 +959,9 @@ class InternalMediaDownloader(private val context: Context) {
                             }
                         }
                     }
-                    if (contentLength > 0L && written != startOffset + contentLength) {
-                        error("响应提前结束（$written/${startOffset + contentLength}），保留断点续传")
+                    val expectedFinalLength = totalLength ?: contentLength.takeIf { it > 0L }?.let { startOffset + it }
+                    if (expectedFinalLength != null && written != expectedFinalLength) {
+                        error("响应提前结束（$written/$expectedFinalLength），保留断点续传")
                     }
                     // 下载完成：.part 转正
                     if (target.exists()) target.delete()
@@ -920,7 +985,7 @@ class InternalMediaDownloader(private val context: Context) {
                 } else {
                     e
                 }
-                EdqiuLog.w(TAG, "下载中断（第 $attempt 次尝试）url=$url 已有 ${part.length()} 字节，将尝试续传", e)
+                EdqiuLog.w(TAG, "下载中断（第 $attempt 次尝试）url=${safeMediaUrlForLog(url)} 已有 ${part.length()} 字节，将尝试续传", e)
             }
         }
         throw lastError ?: error("下载失败")
@@ -1101,6 +1166,8 @@ class InternalMediaDownloader(private val context: Context) {
         val height: Int = 0,
         val fps: Double = 0.0,
         val requiresAudio: Boolean = true,
+        /** Zero-based canonical X `media.all` slot (or extractor fallback slot). */
+        val postMediaIndex: Int = 0,
     )
 
     companion object {

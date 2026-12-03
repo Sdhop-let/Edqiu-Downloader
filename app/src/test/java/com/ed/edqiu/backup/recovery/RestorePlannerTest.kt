@@ -35,6 +35,18 @@ class RestorePlannerTest {
         dataType = "prefs",
     )
 
+    @Test
+    fun prefsRestoreAcceptsOnlyXmlBasenames() {
+        assertTrue(RestorePlanner.isSafePrefsFileName("cloud_sync.xml"))
+        assertTrue(RestorePlanner.isSafePrefsFileName("com.ed.edqiu_preferences.xml"))
+        assertFalse(RestorePlanner.isSafePrefsFileName("../databases/xinvox.db"))
+        assertFalse(RestorePlanner.isSafePrefsFileName("../../outside.xml"))
+        assertFalse(RestorePlanner.isSafePrefsFileName("subdir/prefs.xml"))
+        assertFalse(RestorePlanner.isSafePrefsFileName("subdir\\prefs.xml"))
+        assertFalse(RestorePlanner.isSafePrefsFileName("prefs.xml.part"))
+        assertFalse(RestorePlanner.isSafePrefsFileName("prefs.xml\u0000"))
+    }
+
     // ---------------- tombstone 语义（与阶段 4 回收站协同） ----------------
 
     @Test

@@ -11,19 +11,29 @@ import android.util.Log
  */
 object EdqiuLog {
 
+    /** Throwable.toString() is included in Logcat independently from the message, so redact it too.
+     * Keep the original stack frames for diagnosis, but deliberately omit raw causes/suppressed
+     * exceptions because their messages may contain credentials or signed URLs.
+     */
+    internal fun redactThrowableForLog(tr: Throwable?): Throwable? = tr?.let { original ->
+        Throwable(LogRedactor.redact(original.toString())).apply {
+            stackTrace = original.stackTrace
+        }
+    }
+
     fun d(tag: String, message: String, tr: Throwable? = null) {
-        Log.d(tag, LogRedactor.redact(message), tr)
+        Log.d(tag, LogRedactor.redact(message), redactThrowableForLog(tr))
     }
 
     fun i(tag: String, message: String, tr: Throwable? = null) {
-        Log.i(tag, LogRedactor.redact(message), tr)
+        Log.i(tag, LogRedactor.redact(message), redactThrowableForLog(tr))
     }
 
     fun w(tag: String, message: String, tr: Throwable? = null) {
-        Log.w(tag, LogRedactor.redact(message), tr)
+        Log.w(tag, LogRedactor.redact(message), redactThrowableForLog(tr))
     }
 
     fun e(tag: String, message: String, tr: Throwable? = null) {
-        Log.e(tag, LogRedactor.redact(message), tr)
+        Log.e(tag, LogRedactor.redact(message), redactThrowableForLog(tr))
     }
 }

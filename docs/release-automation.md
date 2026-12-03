@@ -14,12 +14,7 @@
 
 ## 构建产物与签名
 
-CI 按仓库 Secrets 是否配置签名凭据走双模式：
-
-| 条件 | 构建 | 结果 |
-|---|---|---|
-| 配置了 `SIGNING_KEYSTORE_BASE64` / `SIGNING_STORE_PASSWORD` / `SIGNING_KEY_ALIAS` / `SIGNING_KEY_PASSWORD` | `assembleRelease` | **正式签名包，已装用户可覆盖升级** |
-| 未配置 | `assembleDebug` | debug 签名包，仅供全新安装 |
+正式 Release **必须**配置 `SIGNING_KEYSTORE_BASE64` / `SIGNING_STORE_PASSWORD` / `SIGNING_KEY_ALIAS` / `SIGNING_KEY_PASSWORD` 四项仓库 Secrets；缺少任一项，Release workflow 会 fail-fast，不会发布 debug 签名包。工作流构建 `assembleRelease`、运行 Release lint，验证 APK 签名与 R8 `mapping.txt`，并将 APK、mapping 与证书指纹作为 Release 资产上传。
 
 ## 发版步骤
 

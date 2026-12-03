@@ -132,7 +132,7 @@ class WebDavAutoBackupWorker(
                 Result.success()
             },
             onFailure = { e ->
-                Log.e(TAG, "自动备份失败 (attempt=$runAttemptCount)", e)
+                com.ed.edqiu.log.EdqiuLog.e(TAG, "自动备份失败 (attempt=$runAttemptCount)", e)
                 prefs.addSyncHistory(
                     SyncHistoryRecord(
                         timestamp = System.currentTimeMillis(),
@@ -140,7 +140,7 @@ class WebDavAutoBackupWorker(
                         files = 0,
                         bytes = 0L,
                         status = "failed",
-                        error = e.message ?: "未知错误",
+                        error = com.ed.edqiu.log.LogRedactor.redact(e.message ?: "未知错误"),
                     )
                 )
                 // 2026-10 整改：配置性失败（密码改了/服务器下线）旧实现无限退避重试——

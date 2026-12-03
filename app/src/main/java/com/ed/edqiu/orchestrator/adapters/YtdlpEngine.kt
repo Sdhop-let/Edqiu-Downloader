@@ -10,6 +10,7 @@ import com.ed.edqiu.data.repository.DownloadCancellation
 import com.ed.edqiu.data.repository.DownloadTaskBus
 import com.ed.edqiu.downloader.DownloadEngineHealth
 import com.ed.edqiu.downloader.InternalMediaDownloader
+import com.ed.edqiu.downloader.ytdlpOutputMediaIndex
 import com.ed.edqiu.log.EdqiuLog
 import com.ed.edqiu.orchestrator.DownloadEngine
 import com.ed.edqiu.orchestrator.DownloadRequest
@@ -82,11 +83,18 @@ class YtdlpEngine(
 
     override suspend fun download(request: DownloadRequest, sink: DownloadSink): EngineResult {
         val postId = request.input.postId
+        val url = request.input.normalizedUrl ?: "https://x.com/i/status/$postId"
+        // yt-dlp emits video-only outputs; for mixed X posts, map each video ordinal back to the
+        // canonical all-media index used by FXTwitter sidecars and retry reuse.
+        val mediaIndices = if (request.input.platform == Platform.X) {
+            internal.videoMediaIndicesForYtdlp(url, ProxyPreferences(context).getProxySettings())
+        } else emptyList()
         val result = downloadViaYtdlp(
-            url = request.input.normalizedUrl ?: "https://x.com/i/status/$postId",
+            url = url,
             postId = postId,
             uploader = "unknown",
             sink = sink,
+            mediaIndices = mediaIndices,
         )
         val health = DownloadEngineHealth
         return when (result) {
@@ -127,6 +135,8 @@ class YtdlpEngine(
         formatSelector: String = "bestvideo+bestaudio/best",
         expectedStreams: Int = 2,
         sink: DownloadSink? = null,
+        /** X full post media indices corresponding to yt-dlp video-only output order. */
+        mediaIndices: List<Int> = emptyList(),
     ): EngineResult {
         sink?.onPhase(com.ed.edqiu.orchestrator.TaskPhase.DOWNLOADING)
         return runCatching {
@@ -218,10 +228,11 @@ class YtdlpEngine(
                                     "实测 ${measured?.second ?: 0}x${measured?.third ?: 0} /" +
                                     "${(measured?.first ?: 0) / 1000}kbps → 档位 $measuredQuality"
                             )
-                            // 序号位从 ordinal+1 起找空闲规约名：正常场景 _1/_2/... 与视频序号对齐；
-                            // 序号位被残留孤儿占用时递增后缀防覆盖（副作用：文件名序号可能后移，
-                            // 但 sidecar mediaIndex 仍记录真实视频序号）
-                            var nameIdx = ordinal + 1
+                            // 文件名/sidecar 优先使用 X 全媒体序列索引（含图片）；若 FX 元数据
+                            // 暂不可用则退回 yt-dlp 视频序号。碰撞时仅文件名序号后移，sidecar
+                            // 仍保存逻辑媒体索引用于后续与 FXTwitter 产物复用。
+                            val mediaIndex = ytdlpOutputMediaIndex(mediaIndices, ordinal, rawList.size)
+                            var nameIdx = mediaIndex
                             var convention = File(outputDir, "${safeUploader}_${postId}_${nameIdx}_video_best.mp4")
                             while (convention.exists() && convention.absolutePath != rawFile.absolutePath) {
                                 nameIdx++
@@ -241,12 +252,12 @@ class YtdlpEngine(
                                 }.getOrElse { rawFile }
                             } else rawFile
                             val path = finalFile.absolutePath
-                            writeSidecar(File(path), url, postId, quality = measuredQuality, mediaIndex = ordinal + 1)
+                            writeSidecar(File(path), url, postId, quality = measuredQuality, mediaIndex = mediaIndex)
                             artifacts += DownloadedArtifact(
                                 postId = postId,
                                 filePath = path,
                                 mediaKind = MediaKind.VIDEO,
-                                mediaIndex = ordinal + 1,
+                                mediaIndex = mediaIndex,
                                 downloadedAt = System.currentTimeMillis(),
                                 sizeBytes = finalFile.length(),
                                 sidecarWritten = true,

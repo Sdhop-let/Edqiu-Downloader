@@ -170,6 +170,21 @@ object WebDavSyncService {
                             "server=${account.serverUrl.take(48)}"
                     )
 
+                    if (prefs.mediaSyncEncryptionEnabled) {
+                        return@runCatching EncryptedWebDavSync.sync(
+                            context = context,
+                            prefs = prefs,
+                            engine = engine,
+                            credential = credential,
+                            onProgress = onProgress,
+                        ).getOrElse { throw it }
+                    }
+                    // Once an encryption key envelope exists, silently falling back to plaintext
+                    // would leak new media after a user pauses encryption. Fail closed instead.
+                    if (prefs.mediaSyncKeyEnvelope() != null) {
+                        throw BackupException("已初始化端到端加密；请启用并解锁加密同步，不能降级为明文传输")
+                    }
+
                     engine.ensureRemoteDirectories(credential).getOrElse { throw it }
 
                     val sourceDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
@@ -189,7 +204,7 @@ object WebDavSyncService {
                         roundAborted = up.aborted || down.aborted,
                     )
                 }.onFailure { error ->
-                    Log.e(TAG, "WebDAV sync failed", error)
+                    com.ed.edqiu.log.EdqiuLog.e(TAG, "WebDAV sync failed", error)
                 }
             }
         } finally {

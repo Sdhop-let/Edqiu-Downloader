@@ -1,15 +1,17 @@
-﻿package com.ed.edqiu.ui.screens
+package com.ed.edqiu.ui.screens
 
 internal class MediaLibraryAutoScanCoordinator {
     var isScanning: Boolean = false
         private set
 
-    fun requestScan(scan: (onComplete: () -> Unit) -> Unit): Boolean {
+    /** scan returns whether the downstream worker actually accepted this request. */
+    fun requestScan(scan: (onComplete: () -> Unit) -> Boolean): Boolean {
         if (isScanning) return false
         isScanning = true
-        scan {
+        val accepted = scan {
             isScanning = false
         }
-        return true
+        if (!accepted) isScanning = false
+        return accepted
     }
 }

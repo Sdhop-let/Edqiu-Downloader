@@ -148,6 +148,18 @@ class LogRedactorTest {
         assertEquals("", LogRedactor.redact(""))
     }
 
+    @Test fun throwableMessageRedactedButStackTraceRetained() {
+        val original = IllegalStateException("request https://nas.example.com/dav?token=FAKE_TOKEN")
+        val expectedStack = original.stackTrace
+
+        val safe = EdqiuLog.redactThrowableForLog(original)!!
+
+        assertFalse(safe.toString().contains("FAKE_TOKEN"))
+        assertTrue(safe.toString().contains("token=<redacted>"))
+        assertTrue(safe.stackTrace.contentEquals(expectedStack))
+        assertEquals(null, safe.cause)
+    }
+
     @Test fun directoryScannerHistoryEntryStyleRedacted() {
         // 复刻 DirectoryScanner.kt:74 的泄露形态：历史 URL + 路径 + 作者名
         val msg = "Rebuilt history entry: url=https://video.twimg.com/1.mp4?tag=12&sig=FAKESIG&expire_ns=999," +

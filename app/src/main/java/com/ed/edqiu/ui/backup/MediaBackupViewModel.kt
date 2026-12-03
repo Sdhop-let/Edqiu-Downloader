@@ -14,7 +14,8 @@ import com.ed.edqiu.service.WebDavSyncProgress
 import com.ed.edqiu.service.WebDavSyncService
 import com.ed.edqiu.ui.components.FeedbackKind
 import com.ed.edqiu.ui.components.FeedbackMessage
-import com.ed.edqiu.ui.screens.webDavProviders
+import com.ed.edqiu.data.xapi.XApiClient
+import com.ed.edqiu.ui.screens.webDavProvidersWithCloud
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -380,7 +381,8 @@ class MediaBackupViewModel(
     }
 
     private fun providerDisplayName(pid: String): String =
-        webDavProviders.firstOrNull { it.id == pid }?.name ?: "自定义 WebDAV"
+        webDavProvidersWithCloud(XApiClient.webdavPresetsSafe(context))
+            .firstOrNull { it.id == pid }?.name ?: "自定义 WebDAV"
 
     companion object {
         private const val TAG = "SyncDetailVM"
