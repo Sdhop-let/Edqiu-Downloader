@@ -23,6 +23,23 @@ val releaseStorePassword = keystoreProps.getProperty("storePassword")
 val releaseKeyAlias = keystoreProps.getProperty("keyAlias")
 val releaseKeyPassword = keystoreProps.getProperty("keyPassword")
 
+// CI/debug test signing is intentionally separate from the production release certificate.
+// CI writes ci-test-signing.properties from encrypted TEST-only repository secrets; this file is
+// ignored and never shared with release signing. Local builds without it use Android's debug key.
+val ciTestKeystoreProps = Properties().apply {
+    val f = rootProject.file("ci-test-signing.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val ciTestStoreFile = ciTestKeystoreProps.getProperty("storeFile")?.let {
+    val f = File(it)
+    if (f.isAbsolute) f else rootProject.file(it)
+}
+val ciTestStorePassword = ciTestKeystoreProps.getProperty("storePassword")
+val ciTestKeyAlias = ciTestKeystoreProps.getProperty("keyAlias")
+val ciTestKeyPassword = ciTestKeystoreProps.getProperty("keyPassword")
+val hasCiTestSigning = ciTestStoreFile != null && ciTestStorePassword != null &&
+    ciTestKeyAlias != null && ciTestKeyPassword != null
+
 android {
     namespace = "com.ed.edqiu"
     compileSdk = 37
@@ -81,6 +98,14 @@ android {
                 keyPassword = releaseKeyPassword
             }
         }
+        create("ciTest") {
+            if (hasCiTestSigning) {
+                storeFile = ciTestStoreFile
+                storePassword = ciTestStorePassword
+                keyAlias = ciTestKeyAlias
+                keyPassword = ciTestKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -100,11 +125,10 @@ android {
             )
             signingConfig = signingConfigs.getByName("release")
         }
-        // 2026-10-25 签名密钥更换：debug 与 release 同用正式密钥——调试机与正式版
-        // 同签名互可覆盖安装（旧 debug-fixed 密钥退役后，若 debug 仍用 ~/.android
-        // 旧密钥，装过新签名 release 的设备将无法再装 debug 包）
+        // Debug/unit and instrumented tests use a dedicated CI/test certificate when configured;
+        // it must never be reused for the production Release signing config above.
         debug {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.getByName(if (hasCiTestSigning) "ciTest" else "debug")
         }
     }
 

@@ -53,6 +53,21 @@ jobs:
             > keystore.properties
           echo "Formal release signing restored."
 
+      - name: Restore separate CI-only signing for Debug unit tests
+        env:
+          CI_TEST_KEYSTORE_BASE64: ${{ secrets.CI_TEST_KEYSTORE_BASE64 }}
+          CI_TEST_KEYSTORE_PASSWORD: ${{ secrets.CI_TEST_KEYSTORE_PASSWORD }}
+          CI_TEST_KEY_ALIAS: ${{ secrets.CI_TEST_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$CI_TEST_KEYSTORE_BASE64" || { echo "::error::Missing CI_TEST_KEYSTORE_BASE64"; exit 1; }
+          test -n "$CI_TEST_KEYSTORE_PASSWORD" || { echo "::error::Missing CI_TEST_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$CI_TEST_KEY_ALIAS" || { echo "::error::Missing CI_TEST_KEY_ALIAS"; exit 1; }
+          echo "$CI_TEST_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ci-test.keystore"
+          test -s "$RUNNER_TEMP/ci-test.keystore"
+          printf 'storeFile=%s/ci-test.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP" "$CI_TEST_KEYSTORE_PASSWORD" "$CI_TEST_KEY_ALIAS" "$CI_TEST_KEYSTORE_PASSWORD" > ci-test-signing.properties
+
       - name: Run JVM unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 

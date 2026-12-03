@@ -16,6 +16,8 @@
 
 正式 Release **必须**配置 `SIGNING_KEYSTORE_BASE64` / `SIGNING_STORE_PASSWORD` / `SIGNING_KEY_ALIAS` / `SIGNING_KEY_PASSWORD` 四项仓库 Secrets；缺少任一项，Release workflow 会 fail-fast，不会发布 debug 签名包。工作流构建 `assembleRelease`、运行 Release lint，验证 APK 签名与 R8 `mapping.txt`，并将 APK、mapping 与证书指纹作为 Release 资产上传。
 
+CI 的 Debug 单测 APK 与 instrumented-test APK 使用**独立测试 keystore**，通过 GitHub encrypted secrets `CI_TEST_KEYSTORE_BASE64`、`CI_TEST_KEYSTORE_PASSWORD`、`CI_TEST_KEY_ALIAS` 注入；它与正式 Release keystore 完全不同，不可用于用户升级。fork PR 拿不到 repository secrets 时跳过测试 keystore 注入，使用 Android 临时 debug key，仅执行验证、不发布资产。Gradle 的 `release` buildType 始终只引用正式 `keystore.properties`。
+
 ## 发版步骤
 
 1. **更新版本号**（`app/build.gradle.kts`，`versionCode` 每版 +1）：

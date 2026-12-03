@@ -13,6 +13,7 @@ local.properties
 # ===== 签名密钥（敏感，切勿提交） =====
 keystore.jks
 keystore.properties
+ci-test-signing.properties
 *.keystore
 *.jks
 

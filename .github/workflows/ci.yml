@@ -30,6 +30,23 @@ jobs:
       - name: Install Android SDK platform 37
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" > /dev/null || true
 
+      # Fork PRs cannot read repository secrets; they safely use Android's generated debug key instead.
+      - name: Restore dedicated test-only signing key
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          CI_TEST_KEYSTORE_BASE64: ${{ secrets.CI_TEST_KEYSTORE_BASE64 }}
+          CI_TEST_KEYSTORE_PASSWORD: ${{ secrets.CI_TEST_KEYSTORE_PASSWORD }}
+          CI_TEST_KEY_ALIAS: ${{ secrets.CI_TEST_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$CI_TEST_KEYSTORE_BASE64" || { echo "::error::Missing CI_TEST_KEYSTORE_BASE64"; exit 1; }
+          test -n "$CI_TEST_KEYSTORE_PASSWORD" || { echo "::error::Missing CI_TEST_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$CI_TEST_KEY_ALIAS" || { echo "::error::Missing CI_TEST_KEY_ALIAS"; exit 1; }
+          echo "$CI_TEST_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ci-test.keystore"
+          test -s "$RUNNER_TEMP/ci-test.keystore"
+          printf 'storeFile=%s/ci-test.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP" "$CI_TEST_KEYSTORE_PASSWORD" "$CI_TEST_KEY_ALIAS" "$CI_TEST_KEYSTORE_PASSWORD" > ci-test-signing.properties
+
       - name: Run JVM unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
@@ -62,11 +79,40 @@ jobs:
       - name: Install Android SDK platform 37
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" > /dev/null || true
 
+      - name: Enable KVM for Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Fork PRs cannot read repository secrets; they safely use Android's generated debug key instead.
+      - name: Restore dedicated test-only signing key
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          CI_TEST_KEYSTORE_BASE64: ${{ secrets.CI_TEST_KEYSTORE_BASE64 }}
+          CI_TEST_KEYSTORE_PASSWORD: ${{ secrets.CI_TEST_KEYSTORE_PASSWORD }}
+          CI_TEST_KEY_ALIAS: ${{ secrets.CI_TEST_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$CI_TEST_KEYSTORE_BASE64" || { echo "::error::Missing CI_TEST_KEYSTORE_BASE64"; exit 1; }
+          test -n "$CI_TEST_KEYSTORE_PASSWORD" || { echo "::error::Missing CI_TEST_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$CI_TEST_KEY_ALIAS" || { echo "::error::Missing CI_TEST_KEY_ALIAS"; exit 1; }
+          echo "$CI_TEST_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ci-test.keystore"
+          test -s "$RUNNER_TEMP/ci-test.keystore"
+          printf 'storeFile=%s/ci-test.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP" "$CI_TEST_KEYSTORE_PASSWORD" "$CI_TEST_KEY_ALIAS" "$CI_TEST_KEYSTORE_PASSWORD" > ci-test-signing.properties
+
       - name: Run Android instrumented tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
+          target: google_apis
           arch: x86_64
+          profile: pixel_2
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: ./gradlew :app:connectedDebugAndroidTest -PemulatorAbi=x86_64 --no-daemon
 
