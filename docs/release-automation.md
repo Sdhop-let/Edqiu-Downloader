@@ -4,7 +4,7 @@
 推送 `v*` 或 `E*` tag → GitHub Actions 构建 APK → 创建 Release 并上传资产。
 
 - 工作流：[`.github/workflows/release.yml`](../.github/workflows/release.yml)
-- 资产名：`Edqiu-<tag>.apk`（E-0.1.5 约 62 MB；体积随版本变化，远低于 GitHub 普通文件 100 MB 限制，无需 Git LFS）
+- 资产名：`Edqiu-<tag>.apk`（E-0.5.1 的 Release 资产大小以 CI 实际产物为准；体积随版本变化，远低于 GitHub 普通文件 100 MB 限制，无需 Git LFS）
 - **本地不需要 `gh release create`**，也不需要能访问 `api.github.com`——只需能 `git push`。
 
 > ⚠️ 历史方案已废弃（脚本已移入 [`archive/scripts/`](archive/scripts/)）：
@@ -20,7 +20,7 @@ CI 的 Debug 单测 APK 与 instrumented-test APK 使用**独立测试 keystore*
 
 ## 发版步骤
 
-1. **更新版本号**：在 `app/build.gradle.kts` 中将 `versionCode` 在上个正式版本基础上递增，并设置与新发布版本一致的 `versionName`。不要复用旧版本号示例；当前仓库基线为 E-0.1.5（versionCode 105）。
+1. **更新版本号**：在 `app/build.gradle.kts` 中将 `versionCode` 在上个正式版本基础上递增，并设置与新发布版本一致的 `versionName`。不要复用旧版本号示例；当前 Release 候选为 E-0.5.1（versionCode 106）；下一版本在其基础上单调递增，禁止复用 versionCode。
    例外：**补丁 tag**（如 `E0.1.2fix`，workflow 自 2026-11-21 起同时接受 `v*` 与 `E*`）——
    用于把 tag 后追加的修复/功能在**不 bump 版本**的前提下重出同一 versionCode 的安装包
    （与前一 tag 包覆盖安装兼容；注意：应用内更新检查对补丁 tag 不弹提示，需手动下载）。

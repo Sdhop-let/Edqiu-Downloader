@@ -4,26 +4,28 @@
 
 Android 原生（Jetpack Compose）。无广告、无账号、无埋点——数据只存在你自己的手机和网盘里。
 
-[**下载 E-0.1.5**](https://github.com/Sdhop-let/Edqiu-Downloader/releases/latest)　·　[更新日志](docs/CHANGELOG.md)　·　[架构](docs/ARCHITECTURE.md)　·　[发版流程](docs/release-automation.md)
+[**查看最新正式 Release**](https://github.com/Sdhop-let/Edqiu-Downloader/releases/latest)　·　[更新日志](docs/CHANGELOG.md)　·　[架构](docs/ARCHITECTURE.md)　·　[发版流程](docs/release-automation.md)
 
 [![CI](https://img.shields.io/badge/CI-test_+_lint_门禁-2EA043)](.github/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/发版-推送_tag_自动构建-2EA043)](.github/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-F0B429)](LICENSE)
 
-> **E-0.1.5**（versionCode 105，2026-12-04）· Android 13+（API 33）· arm64-v8a · **62 MB**（R8 后）
+> **E-0.5.1**（versionCode 106，2026-12-04）· Android 13+（API 33）· arm64-v8a · APK 大小以 Release 资产为准
 > 曾用名：XInvox / EsQp / TwitterDownloader（已合并为 Edqiu）；现用正式签名（v1.9.11 起更换），升级路径见[下表](#安装)
-> `main` 可能包含 E-0.1.5 发布后尚未打包进 APK 的改动；当前新增的 `showDownloadDiagnostics` 云控消费者需后续应用更新后，已安装客户端才会识别。
+> 项目沿用 E-0.x 版本纪元；E-0.5.1（versionCode 106）目前是待发布候选版本，并非已上线的 APK。正式签名 Release 完成并安装更新后，客户端才会消费 `showDownloadDiagnostics` 云控开关。
 
 ---
 
-## E-0.1.5 亮点
+## E-0.5.1 亮点
 
-- **WebDAV 服务商完全云控**——设置中的服务商列表由 `x_api_manifest.json` 托管，阿里云盘通过 CloudDrive2/alist 挂载说明接入；本地始终保留自定义 WebDAV。
-- **可选端到端加密媒体同步**——基于恢复口令和分块 AES-GCM 密文对象，默认关闭；发布级真机/多设备验证尚未完成。旧明文保留，不自动迁移，请先小规模验证，不要作为唯一备份。
-- **下载完整性与混合媒体修复**——更严格的 Range 校验、X 图视频原序号映射、第三方图片类型推断与敏感 URL 日志脱敏。
-- **核心材质层级调整**——内容卡片让位于内容本身，Liquid Glass 优先用于导航和控制层。
+- **云控 flags 真正接入功能**——`showDownloadDiagnostics` 控制下载诊断入口，默认显示；云端设为 `false` 可远程隐藏。未注册的 flags 不会自动生效。
+- **云控更新可快速应用**——产品策略和 WebDAV 服务商清单采用短 TTL；启动/回到前台检查、前台最多每 2 分钟轮询，并可在设置中绕过 TTL 立即刷新。
+- **更快且受控的下载**——图片请求 X CDN 原图、保持扩展名；保留单文件 HLS/Range 并发，同时以全局 2 个活跃媒体传输限制跨链接总并发，并支持等待期间取消。
+- **媒体库与隐私手势**——同一帖子下的图片/视频堆叠预览；展开后每个媒体仍可独立管理/删除。隐私模式按住 3 秒揭示，多选使用独立入口。
+- **COUI 与 WebDAV 体验**——增加可选 COUI 风格，优化“我的”及浏览模式；更新的网盘模板能热刷新，保留用户编辑和已保存配置。
+- **可选端到端加密媒体同步**——基于恢复口令和分块 AES-GCM 密文对象，默认关闭；真机/多设备验证未完成，请先小规模试用，不要作为唯一备份。
 
-完整说明：[RELEASE_NOTES-E-0.1.5.md](docs/RELEASE_NOTES-E-0.1.5.md)
+完整说明：[RELEASE_NOTES-E-0.5.1.md](docs/RELEASE_NOTES-E-0.5.1.md)
 
 ---
 
@@ -55,7 +57,7 @@ Android 原生（Jetpack Compose）。无广告、无账号、无埋点——数
 
 | 当前版本 | 升级方式 |
 |---|---|
-| **E-0.1.x（versionCode 100+）或 v1.9.11+** | 当前 E-0.1.5 仅支持 Android 13+（API 33、minSdk 33）；符合系统版本且使用正式签名包时可直接覆盖升级，建议先做网盘备份 |
+| **E 系列（versionCode 100+）或 v1.9.11+** | 当前 E-0.5.1 仅支持 Android 13+（API 33、minSdk 33）；符合系统版本且使用正式签名包时可直接覆盖升级，建议先做网盘备份 |
 | **v1.9.10 及更早** | 签名已更换，无法直接覆盖——先网盘全量备份 → 卸载 → 安装新版 → 恢复 |
 | **Android 12 及以下** | 停留在 v1.9.16（v1.9.17 起仅支持 Android 13+） |
 
@@ -118,7 +120,7 @@ Cookie、网盘凭证经 AndroidKeyStore + AES/GCM 加密存储，并排除出�
 | 文档 | 说明 |
 |---|---|
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | **全部版本历史**（v1.3.0 起） |
-| [docs/RELEASE_NOTES-E-0.1.5.md](docs/RELEASE_NOTES-E-0.1.5.md) | 当前版本完整说明 |
+| [docs/RELEASE_NOTES-E-0.5.1.md](docs/RELEASE_NOTES-E-0.5.1.md) | 当前版本完整说明 |
 | [docs/CLOUD_CONTROL.md](docs/CLOUD_CONTROL.md) | 云控配置与 flags 消费者指南（强更 / TTL / 服务商 / 生效矩阵） |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构：技术栈、模块划分、主要链路 |
 | [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) | 发版九项门禁清单（维护者） |

@@ -68,10 +68,10 @@ android {
         // AES-256-GCM 加密备份、R8 首开（体积 -48%）、云控 minVersionCode 强制更新 + bearer 加密
         // 2026-11-29 E-0.1.4：云控策略面板 cloud_config.json（forceUpdate 开关/门槛/文案 + flags）
         // + 云控触达修复（gh-proxy 镜像回退，无代理用户可达）+ 强更文案动态化
-        // 2026-12-04 E-0.1.5：下载链路完整性/混合媒体序号修复、云控托管 WebDAV 服务商、
-        // 可选分块认证加密媒体同步（默认关闭，首次发布需遵循说明完成真机/多设备验收）。
-        versionCode = 105
-        versionName = "E-0.1.5"
+        // 2026-12-04 E-0.5.1：注册 showDownloadDiagnostics flags 消费者；云控刷新立即生效；
+        // 汇总下载并发/图片原图、同作品媒体库堆叠与隐私长按、COUI 外观、WebDAV 表单修复。
+        versionCode = 106
+        versionName = "E-0.5.1"
 
         // 2026-09-15：只保留 arm64-v8a（Android 16/17 手机端均为 arm64），APK 从 225.9MB 降至约 80MB；
         // ffmpeg/yt-dlp 功能完整保留，x86 系模拟器不再支持
@@ -297,7 +297,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.12.0")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     // 视频帧解码：AsyncImage 直接加载本地视频文件时显示首帧缩略图（同步情况页预览用）
@@ -321,4 +321,7 @@ dependencies {
     androidTestImplementation("androidx.sqlite:sqlite-framework:2.4.0")
     // 2026-11-28 阶段4：AppDatabase v17→v18 迁移测试（MigrationTestHelper，快照校验防线 R-5）
     androidTestImplementation("androidx.room:room-testing:2.8.5")
+    // Keep MigrationTestHelper's generated SchemaBundle serializers on the same runtime version
+    // as app models; otherwise 1.7.x can shadow Room's 1.9+ runtime and throw AbstractMethodError.
+    androidTestImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
 }
