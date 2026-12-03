@@ -30,7 +30,7 @@
 
 ## 2. 单测门禁
 
-- [ ] JVM 单测全绿（当前约 323 个用例；以本次测试报告为准）：
+- [ ] JVM 单测全绿（用例数随迭代变化，以当前 `testDebugUnitTest` 报告为准）：
   ```bash
   ./gradlew :app:testDebugUnitTest
   ```
@@ -38,10 +38,10 @@
 
 ## 3. Room 迁移门禁
 
-- [ ] 迁移测试真机/模拟器执行通过（MigrationTestHelper 快照校验，v17→v18 基线，
-  schemas/ 经 androidTest assets 注入）：
+- [ ] 迁移测试真机/模拟器执行通过（MigrationTestHelper 快照校验，当前 v17→v18 基线，
+  schemas/ 经 androidTest assets 注入；CI 使用 API 35 / x86_64 模拟器）：
   ```bash
-  ./gradlew :app:connectedDebugAndroidTest
+  ./gradlew :app:connectedDebugAndroidTest -PemulatorAbi=x86_64
   ```
 - [ ] 本版若涉及 schema 变更：新 schema json 已随 KSP 生成落库（`app/schemas/`），
   Migration 已写并纳入迁移测试，`version +1`。
@@ -49,7 +49,7 @@
 
 ## 4. Lint 门禁
 
-- [ ] `./gradlew :app:lintDebug` 无 Fatal/Error 级问题（Warning 逐条确认或豁免说明）。
+- [ ] CI `./gradlew :app:lintDebug` 与 Release workflow 的 `./gradlew :app:lintRelease` 均无 Fatal/Error 级问题（Warning 逐条确认或豁免说明）。
 - [ ] CI 已有 lint+test 门禁（`.github/workflows/ci.yml`，2026-11-29 补齐），
   tag 发版前确认 CI 全绿。
 
@@ -83,13 +83,14 @@
 - [ ] 备份：加密备份导出（BackupManifest 序列化）→ 生成文件可读。
 - [ ] 恢复：恢复向导导入上一步备份文件 → 数据还原完整（序列化字段无丢失/错乱）。
 - [ ] WebDAV：PROPFIND 列目录 + 上传/下载一轮（okhttp + XML 解析正常）。
+- [ ] 若本版启用或推广端到端加密媒体同步：完成目标 WebDAV、多设备、掉线/断点场景真机验收；未完成前须保持默认关闭并明确标为实验性，不可宣传为唯一备份。
 - [ ] 后台任务：至少触发一个 Worker（如垃圾清理/下载队列）正常执行。
 - [ ] 更新检查：应用内更新检查流程可用（YtdlpEngineUpdater / 更新弹窗）。
 
 ## 8. 签名门禁
 
 - [ ] release 包为正式签名（GitHub Secrets 四项缺一则 Release workflow fail-fast；不再回退 debug 包）——**已装用户才能覆盖升级**。
-- [ ] 与上一版签名同源（2026-10-25 起 debug/release 同用正式密钥）；
+- [ ] 与上一正式 Release 使用相同正式签名证书；Debug / CI 测试签名不是 Release 签名。
   覆盖安装实测通过（见第 3 项）。
 - [ ] 禁止发布 debug 签名包；Release workflow 已要求签名 Secrets 缺失即失败，并只发布正式签名 Release APK。
 

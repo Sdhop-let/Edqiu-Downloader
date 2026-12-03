@@ -87,6 +87,15 @@ class CloudConfigTest {
     }
 
     @Test
+    fun `showDownloadDiagnostics is a typed flag consumer with safe default`() {
+        val parsed = XApiClient.validFlags(JSONObject("""{"showDownloadDiagnostics": false}"""))!!
+        val key = XApiClient.CloudFlagKeys.SHOW_DOWNLOAD_DIAGNOSTICS
+        assertFalse(XApiClient.cloudFlagBooleanValue(parsed, key, default = true))
+        assertTrue(XApiClient.cloudFlagBooleanValue(emptyMap(), key, default = true))
+        assertTrue(XApiClient.cloudFlagBooleanValue(mapOf(key to "false"), key, default = true))
+    }
+
+    @Test
     fun `flags 整数越界与长文本边界`() {
         assertNull(XApiClient.validFlags(JSONObject("""{"big": 2147483648}"""))) // Int 溢出
         assertEquals(2147483647, XApiClient.validFlags(JSONObject("""{"max": 2147483647}"""))?.get("max"))
@@ -119,5 +128,59 @@ class CloudConfigTest {
         val gate = CloudGateSupport.effectiveForceMinVersionCode(true, true, 104, 103)
         assertTrue(CloudGateSupport.shouldForceUpdate(gate, 103))
         assertFalse(CloudGateSupport.shouldForceUpdate(gate, 104))
+    }
+
+    @Test
+    fun `cloud config TTL is independent from a freshly updated manifest`() {
+        val now = 10_000_000L
+        val plan = XApiClient.cloudRefreshPlan(
+            nowMs = now,
+            manifestAtMs = now - 30_000L,
+            manifestTtlMs = 24L * 60 * 60 * 1000,
+            cloudConfigAtMs = now - XApiClient.CLOUD_CONFIG_TTL_MS - 1L,
+        )
+        assertFalse(plan.refreshManifest)
+        assertTrue(plan.refreshCloudConfig)
+    }
+
+    @Test
+    fun `first cloud config fetch is not hidden by a recent manifest timestamp`() {
+        val now = 10_000_000L
+        val plan = XApiClient.cloudRefreshPlan(
+            nowMs = now,
+            manifestAtMs = now - 1_000L,
+            manifestTtlMs = 24L * 60 * 60 * 1000,
+            cloudConfigAtMs = 0L,
+        )
+        assertFalse(plan.refreshManifest)
+        assertTrue(plan.refreshCloudConfig)
+    }
+
+    @Test
+    fun `manual refresh plan can force both cache families stale`() {
+        val plan = XApiClient.cloudRefreshPlan(
+            nowMs = 20_000L,
+            manifestAtMs = 19_999L,
+            manifestTtlMs = 0L,
+            cloudConfigAtMs = 19_999L,
+            cloudConfigTtlMs = 0L,
+        )
+        assertTrue(plan.refreshManifest)
+        assertTrue(plan.refreshCloudConfig)
+    }
+
+    @Test
+    fun `automatic cloud-control plan refreshes manifest and policy on the short control TTL`() {
+        val now = 10_000_000L
+        val lastSuccess = now - XApiClient.CLOUD_CONFIG_TTL_MS - 1L
+        val plan = XApiClient.automaticCloudRefreshPlan(
+            nowMs = now,
+            manifestAtMs = lastSuccess,
+            cloudConfigAtMs = lastSuccess,
+            callerTtlMs = 7L * 24 * 60 * 60 * 1000,
+            announcementTtlMs = 24L * 60 * 60 * 1000,
+        )
+        assertTrue(plan.refreshManifest)
+        assertTrue(plan.refreshCloudConfig)
     }
 }

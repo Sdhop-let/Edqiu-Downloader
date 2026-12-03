@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.data.preferences
+package com.ed.edqiu.data.preferences
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.ed.edqiu.ui.theme.ThemeMode
+import com.ed.edqiu.ui.theme.ThemeStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -60,6 +61,10 @@ class SettingsRepository(context: Context) {
     /** 主题模式：SYSTEM（默认）/ LIGHT / DARK */
     val themeModeFlow: Flow<ThemeMode> =
         safeData.map { ThemeMode.fromStorage(it[THEME_MODE]) }
+
+    /** Palette style is separate from light/dark mode; old installs resolve to classic. */
+    val themeStyleFlow: Flow<ThemeStyle> =
+        safeData.map { ThemeStyle.fromStorage(it[THEME_STYLE]) }
 
     // 2026-10-21：强调色（accentColorFlow/setAccentColor）已随「强调色」设置项一并移除——
     // 全局固定 iOS 绿（FixedScheme.FIXED_ACCENT），不再可配置，历史存储值自然失效。
@@ -251,6 +256,10 @@ class SettingsRepository(context: Context) {
         editSafe { it[THEME_MODE] = mode.storageValue }
     }
 
+    suspend fun setThemeStyle(style: ThemeStyle) {
+        editSafe { it[THEME_STYLE] = style.storageValue }
+    }
+
     // 2026-10-21：setAccentColor 已随强调色功能移除（见 accentColorFlow 处注释）。
 
     suspend fun setBlurIntensity(intensity: Float) {
@@ -407,6 +416,7 @@ class SettingsRepository(context: Context) {
         private val LAST_BACKUP_AT = longPreferencesKey("last_backup_at")
         private val LAST_BACKUP_ERROR = stringPreferencesKey("last_backup_error")
         private val THEME_MODE = stringPreferencesKey("theme_mode")
+        private val THEME_STYLE = stringPreferencesKey("theme_style")
         private val BLUR_INTENSITY = floatPreferencesKey("blur_intensity")
         private val GLASS_TRANSPARENCY = floatPreferencesKey("glass_transparency")
         private val REFRACTION_INTENSITY = floatPreferencesKey("refraction_intensity")

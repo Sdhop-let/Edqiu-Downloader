@@ -159,6 +159,81 @@ fun fixedDarkColorScheme(): ColorScheme {
 }
 
 /**
+ * COUI-inspired palettes adapted to the app's Material 3 design tokens. Palette choice
+ * is separate from light/dark mode and does not modify typography or glass settings.
+ */
+fun couiLightColorScheme(): ColorScheme = fixedLightColorScheme().copy(
+    primary = Color(0xFFC2410C),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFEDD5),
+    onPrimaryContainer = Color(0xFF7C2D12),
+    inversePrimary = Color(0xFFEA580C),
+    secondary = Color(0xFF4D6673),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD7E8EE),
+    onSecondaryContainer = Color(0xFF193541),
+    tertiary = Color(0xFF2F7D68),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFD5F2E8),
+    onTertiaryContainer = Color(0xFF123F34),
+    background = Color(0xFFFAF8F5),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFF0ECE7),
+    onSurfaceVariant = Color(0xFF55514D),
+    surfaceTint = Color(0xFFC2410C),
+    outline = Color(0xFFB7AEA5),
+    outlineVariant = Color(0xFFDED8D1),
+    surfaceDim = Color(0xFFE7E1DB),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFCFAF8),
+    surfaceContainer = Color(0xFFF7F3EF),
+    surfaceContainerHigh = Color(0xFFF0ECE7),
+    surfaceContainerHighest = Color(0xFFE8E2DC)
+)
+
+fun couiDarkColorScheme(): ColorScheme = fixedDarkColorScheme().copy(
+    primary = Color(0xFFFF9D73),
+    onPrimary = Color(0xFF321000),
+    primaryContainer = Color(0xFF65331E),
+    onPrimaryContainer = Color(0xFFFFE2D4),
+    inversePrimary = Color(0xFFAD3E16),
+    secondary = Color(0xFFA8C9D4),
+    onSecondary = Color(0xFF18343E),
+    secondaryContainer = Color(0xFF254954),
+    onSecondaryContainer = Color(0xFFD6F2FA),
+    tertiary = Color(0xFF7BD4B4),
+    onTertiary = Color(0xFF07392D),
+    tertiaryContainer = Color(0xFF164C3D),
+    onTertiaryContainer = Color(0xFFC3F0DC),
+    background = Color(0xFF101114),
+    surface = Color(0xFF16171B),
+    surfaceVariant = Color(0xFF2A2928),
+    onSurfaceVariant = Color(0xFFC8BDB6),
+    surfaceTint = Color(0xFFFF9D73),
+    outline = Color(0xFF786F69),
+    outlineVariant = Color(0xFF46403D),
+    surfaceDim = Color(0xFF10100F),
+    surfaceBright = Color(0xFF39302C),
+    surfaceContainerLowest = Color(0xFF0B0B0D),
+    surfaceContainerLow = Color(0xFF191817),
+    surfaceContainer = Color(0xFF1E1B19),
+    surfaceContainerHigh = Color(0xFF292321),
+    surfaceContainerHighest = Color(0xFF352B27)
+)
+
+/** Appearance palette; classic remains the stable default for old and new installs. */
+enum class ThemeStyle(internal val storageValue: String, val label: String) {
+    CLASSIC("classic", "经典"),
+    COUI("coui", "COUI");
+
+    companion object {
+        fun fromStorage(value: String?): ThemeStyle =
+            entries.firstOrNull { it.storageValue == value } ?: CLASSIC
+    }
+}
+
+/**
  * 主题模式（自 MonetColor.kt 迁入，语义不变）。
  */
 enum class ThemeMode(internal val storageValue: String, val label: String) {

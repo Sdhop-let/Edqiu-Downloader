@@ -9,6 +9,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * X (Twitter) GraphQL 客户端（2026-10-17 v1.9.2 修复：作者订阅 twitter 检测通道重建）。
@@ -50,6 +53,59 @@ object XApiClient {
     private const val TAG = "XApiClient"
 
     private const val PREFS = "x_api_config"
+
+    /** Product flag keys must be documented and have a concrete app consumer. */
+    internal object CloudFlagKeys {
+        const val SHOW_DOWNLOAD_DIAGNOSTICS = "showDownloadDiagnostics"
+    }
+
+    private val cloudControlRevisionState = MutableStateFlow(0L)
+
+    /** Emits after a manifest or product cloud-config snapshot has been written to preferences. */
+    val cloudControlRevision: StateFlow<Long> = cloudControlRevisionState.asStateFlow()
+
+    data class CloudControlRefreshResult(
+        val manifestUpdated: Boolean,
+        val cloudConfigUpdated: Boolean,
+    ) {
+        val anyUpdated: Boolean get() = manifestUpdated || cloudConfigUpdated
+    }
+
+    internal data class CloudRefreshPlan(val refreshManifest: Boolean, val refreshCloudConfig: Boolean)
+
+    /** Cache clocks are deliberately independent: a successful manifest pull must not suppress
+     * retrying a failed cloud_config.json request, and vice versa. */
+    internal fun cloudRefreshPlan(
+        nowMs: Long,
+        manifestAtMs: Long,
+        manifestTtlMs: Long,
+        cloudConfigAtMs: Long,
+        cloudConfigTtlMs: Long = CLOUD_CONFIG_TTL_MS,
+    ): CloudRefreshPlan = CloudRefreshPlan(
+        refreshManifest = isCloudCacheStale(nowMs, manifestAtMs, manifestTtlMs),
+        refreshCloudConfig = isCloudCacheStale(nowMs, cloudConfigAtMs, cloudConfigTtlMs),
+    )
+
+    internal fun isCloudCacheStale(nowMs: Long, lastSuccessMs: Long, ttlMs: Long): Boolean =
+        lastSuccessMs <= 0L || nowMs < lastSuccessMs || nowMs - lastSuccessMs >= ttlMs.coerceAtLeast(0L)
+
+    /** Effective automatic policy: both cloud files share the short control-plane refresh ceiling,
+     * while announcement urgency or a caller-specific TTL may make the manifest refresh sooner. */
+    internal fun automaticCloudRefreshPlan(
+        nowMs: Long,
+        manifestAtMs: Long,
+        cloudConfigAtMs: Long,
+        callerTtlMs: Long = MANIFEST_TTL_MS,
+        announcementTtlMs: Long = MANIFEST_TTL_MS,
+    ): CloudRefreshPlan = cloudRefreshPlan(
+        nowMs = nowMs,
+        manifestAtMs = manifestAtMs,
+        manifestTtlMs = minOf(callerTtlMs, announcementTtlMs, CLOUD_CONFIG_TTL_MS),
+        cloudConfigAtMs = cloudConfigAtMs,
+        cloudConfigTtlMs = minOf(callerTtlMs, CLOUD_CONFIG_TTL_MS),
+    )
+
+    private val cloudRefreshLock = Any()
 
     // ============ 内置默认值（manifest 拉取失败时的兜底，2026-10-17 实测可用）============
 
@@ -93,8 +149,11 @@ object XApiClient {
     private const val MANIFEST_URL =
         "https://raw.githubusercontent.com/Sdhop-let/Edqiu-Downloader/main/x_api_manifest.json"
 
-    /** manifest 静默刷新有效期：7 天内不重复拉。 */
+    /** X queryId 的默认上限；maybeQuietUpgrade 还会对含云控字段的 manifest 加 2 分钟短 TTL。 */
     private const val MANIFEST_TTL_MS = 7L * 24 * 3600 * 1000
+
+    /** 产品云控配置独立短 TTL：后台编辑后最迟数分钟内自动触达。 */
+    const val CLOUD_CONFIG_TTL_MS = 2L * 60 * 1000
 
     /**
      * 云控配置文件（2026-11-29 新建，仓库 main 分支根目录）：作者云端策略面板——
@@ -403,6 +462,8 @@ object XApiClient {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", UA)
+            .header("Cache-Control", "no-cache, no-store")
+            .header("Pragma", "no-cache")
             .build()
         val client = baseClient.newBuilder()
             .connectTimeout(10L, TimeUnit.SECONDS)
@@ -446,7 +507,7 @@ object XApiClient {
         val userByScreenName = ids.optString("userByScreenName").ifBlank { return false }
         val userTweets = ids.optString("userTweets").ifBlank { return false }
         // 2026-11-07 审计修复：格式白名单校验——旧实现只查非空，垃圾值会覆盖内置
-        // 可用默认值且刷新 7 天 TTL（公开仓库被篡改时全体客户端静默失效最长 7 天）
+        // 可用默认值且刷新 manifest TTL（当前云控轮询上限 2 分钟）
         val qidShape = Regex("^[A-Za-z0-9_-]{10,}$")
         if (!qidShape.matches(userByScreenName) || !qidShape.matches(userTweets)) {
             Log.w(TAG, "manifest 校验失败（queryId 形状异常），放弃写入：$userByScreenName / $userTweets")
@@ -459,6 +520,13 @@ object XApiClient {
             Log.w(TAG, "manifest 校验失败（bearer 形状异常），放弃写入")
             return false
         }
+        // 显式 WebDAV 列表若无效，不能只刷新 manifestAt 而留下旧列表并延后重试。
+        val webDavOverrides = if (json.has("webdavPresets")) {
+            validWebdavPresets(json.optJSONArray("webdavPresets")) ?: run {
+                Log.w(TAG, "manifest WebDAV 预设校验失败，保留旧缓存且不刷新 TTL")
+                return false
+            }
+        } else null
         prefs().edit()
             .putString("bearer", bearer)
             .putString("qid_userByScreenName", userByScreenName)
@@ -495,8 +563,8 @@ object XApiClient {
         validEngineHashes(json.optJSONObject("engineHashes"))?.let { map ->
             prefs().edit().putString("engineHashes", JSONObject(map).toString()).apply()
         }
-        // 2026-11-21 云控扩展：WebDAV 预设覆盖 + 公告（可选字段，缺省或校验不过保留原值）
-        validWebdavPresets(json.optJSONArray("webdavPresets"))?.let { overrides ->
+        // WebDAV 列表缺省时保留原值；显式值已在更新时间戳前通过整批校验。
+        webDavOverrides?.let { overrides ->
             val arr = org.json.JSONArray()
             overrides.forEach { o ->
                 val e = JSONObject().put("id", o.id)
@@ -518,6 +586,7 @@ object XApiClient {
         json.optInt("minVersionCode", 0).takeIf { it in 0..999_999 }?.let { minV ->
             prefs().edit().putInt("forceMinVersionCode", minV).apply()
         }
+        cloudControlRevisionState.value += 1L
         Log.i(TAG, "manifest 已热更新：$userByScreenName / $userTweets")
         true
     }.getOrElse {
@@ -539,18 +608,29 @@ object XApiClient {
             Log.w(TAG, "cloud_config 校验失败（schema 非 1），放弃写入")
             return false
         }
-        validForceUpdate(json.optJSONObject("forceUpdate"))?.let { f ->
-            prefs().edit()
-                .putBoolean("cloudForceEnabled", f.enabled)
+        // 可选字段缺省时保持旧值；显式给出的非法字段视为整份配置失败，不能只刷新 TTL。
+        val forceUpdate = if (json.has("forceUpdate")) {
+            validForceUpdate(json.optJSONObject("forceUpdate")) ?: run {
+                Log.w(TAG, "cloud_config forceUpdate 校验失败，保留旧缓存且不刷新 TTL")
+                return false
+            }
+        } else null
+        val flags = if (json.has("flags")) {
+            validFlags(json.optJSONObject("flags")) ?: run {
+                Log.w(TAG, "cloud_config flags 校验失败，保留旧缓存且不刷新 TTL")
+                return false
+            }
+        } else null
+        val editor = prefs().edit()
+        forceUpdate?.let { f ->
+            editor.putBoolean("cloudForceEnabled", f.enabled)
                 .putInt("cloudForceMinVersionCode", f.minVersionCode)
                 .putString("cloudForceTitle", f.title.orEmpty())
                 .putString("cloudForceMessage", f.message.orEmpty())
-                .apply()
         }
-        validFlags(json.optJSONObject("flags"))?.let { flags ->
-            prefs().edit().putString("cloudFlags", JSONObject(flags).toString()).apply()
-        }
-        prefs().edit().putLong("cloudConfigAt", System.currentTimeMillis()).apply()
+        flags?.let { editor.putString("cloudFlags", JSONObject(it).toString()) }
+        editor.putLong("cloudConfigAt", System.currentTimeMillis()).apply()
+        cloudControlRevisionState.value += 1L
         Log.i(TAG, "cloud_config 已热更新")
         true
     }.getOrElse {
@@ -559,31 +639,43 @@ object XApiClient {
     }
 
     /**
-     * 机会性静默升级：manifest / cloud_config 超过 TTL 才拉，失败静默（不弹窗）。
-     * 由订阅轮询每轮开头调用一次——用户无感完成 queryId 保鲜与云控策略刷新；
-     * FXTwitter 全主机失败时以下降 TTL（1h）触发，加速云端切换实例的生效。
-     *
-     * 2026-11-21 公告时效修正：7 天 [MANIFEST_TTL_MS] 是 queryId 保鲜的节奏，公告等不起
-     * （实测：设备 12:21 装机拉过一次清单，14:26 推公告，7 天 TTL 锁死到 11-28 才能收到）。
-     * 与调用方 [ttlMs] 取小：announcements 缓存为空（从未收到过公告）时 1h——新公告
-     * 最迟下一轮订阅轮询触达；已有公告缓存回落 24h 天级保鲜。
-     *
-     * 2026-11-29 触达修复：①镜像回退（[fetchRawWithMirror]）落地后 proxyUrl == null
-     * 不再直接跳过——无代理用户此前收不到任何云控（公告/强更门槛形同虚设）；
-     * ②cloud_config.json 与 manifest 同节奏刷新（TTL 以两文件时间戳较大值判定）。
+     * 按文件各自的成功时间戳决定是否刷新：manifest 维持 queryId/公告的较长 TTL，
+     * cloud_config 使用独立短 TTL，任一文件失败都不会用另一个文件的时间戳压住重试。
+     * 前台启动/恢复、订阅轮询和下载器都可调用；用户主动刷新使用 refreshCloudControlsNow 绕过 TTL。
      */
     fun maybeQuietUpgrade(proxyUrl: String?, ttlMs: Long = MANIFEST_TTL_MS) {
-        val prefs = prefs()
-        val last = maxOf(prefs.getLong("manifestAt", 0L), prefs.getLong("cloudConfigAt", 0L))
-        val announceTtl = if (prefs.getString("announcements", null).isNullOrBlank()) {
-            60 * 60_000L // 未收到过公告：1h 加速，新公告最迟下一轮轮询触达
-        } else {
-            24L * 3600 * 1000 // 已有公告缓存：天级保鲜
+        synchronized(cloudRefreshLock) {
+            val prefs = prefs()
+            val now = System.currentTimeMillis()
+            val announceTtl = if (prefs.getString("announcements", null).isNullOrBlank()) {
+                60L * 60_000L // 未收到过公告：新公告一小时内触达
+            } else {
+                24L * 3600 * 1000 // 已有公告缓存：公告天级保鲜
+            }
+            // manifest 同时承载 webdavPresets 等服务商配置，因此也受 2 分钟云控刷新上限约束。
+            val plan = automaticCloudRefreshPlan(
+                nowMs = now,
+                manifestAtMs = prefs.getLong("manifestAt", 0L),
+                cloudConfigAtMs = prefs.getLong("cloudConfigAt", 0L),
+                callerTtlMs = ttlMs,
+                announcementTtlMs = announceTtl,
+            )
+            // Apply policy config first so a fresh legacy manifest cannot briefly outrank its policy.
+            if (plan.refreshCloudConfig) refreshCloudConfig(proxyUrl)
+            if (plan.refreshManifest) refreshManifest(proxyUrl)
         }
-        if (System.currentTimeMillis() - last < minOf(ttlMs, announceTtl)) return
-        refreshManifest(proxyUrl)
-        refreshCloudConfig(proxyUrl)
     }
+
+    /** User-requested refresh bypasses all TTLs and fetches both independently cached cloud files. */
+    fun refreshCloudControlsNow(proxyUrl: String?): CloudControlRefreshResult = synchronized(cloudRefreshLock) {
+        val cloudConfigUpdated = refreshCloudConfig(proxyUrl)
+        val manifestUpdated = refreshManifest(proxyUrl)
+        CloudControlRefreshResult(manifestUpdated, cloudConfigUpdated)
+    }
+
+    fun lastCloudControlRefreshAt(): Long = runCatching {
+        maxOf(prefs().getLong("manifestAt", 0L), prefs().getLong("cloudConfigAt", 0L))
+    }.getOrDefault(0L)
 
     // ==================== 配置存取 ====================
 
@@ -655,7 +747,11 @@ object XApiClient {
 
     /** 云控布尔开关（作者 flags 下发，未配置/类型不符回落 default）。 */
     fun cloudFlagBoolean(name: String, default: Boolean): Boolean =
-        cloudFlagsSafe()[name] as? Boolean ?: default
+        cloudFlagBooleanValue(cloudFlagsSafe(), name, default)
+
+    /** Pure typed lookup shared by feature consumers and unit tests. */
+    internal fun cloudFlagBooleanValue(flags: Map<String, Any>, name: String, default: Boolean): Boolean =
+        flags[name] as? Boolean ?: default
 
     /** 云控整数开关（作者 flags 下发，未配置/类型不符回落 default）。 */
     fun cloudFlagInt(name: String, default: Int): Int =

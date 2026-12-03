@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.ui.navigation
+package com.ed.edqiu.ui.navigation
 
 import android.app.Application
 import androidx.activity.compose.BackHandler
@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -73,7 +74,10 @@ import com.ed.edqiu.ui.theme.ThemeMode
 import com.ed.edqiu.ui.theme.ThemeEffects
 import com.ed.edqiu.data.preferences.SettingsRepository
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 val LocalAppContainer = staticCompositionLocalOf<AppContainer> {
     error("AppContainer 未提供")
@@ -95,6 +99,8 @@ fun EdqiuApp(container: AppContainer) {
     com.ed.edqiu.ui.components.UpdateGate()
     val themeMode by container.settingsRepository.themeModeFlow
         .collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+    val themeStyle by container.settingsRepository.themeStyleFlow
+        .collectAsStateWithLifecycle(initialValue = com.ed.edqiu.ui.theme.ThemeStyle.CLASSIC)
     // 2026-10-21 强调色功能已移除：主题全局固定 iOS 绿，不再收集 accentColorFlow
     val blurIntensity by container.settingsRepository.blurIntensityFlow
         .collectAsStateWithLifecycle(initialValue = 0.6f)
@@ -165,7 +171,8 @@ fun EdqiuApp(container: AppContainer) {
         com.ed.edqiu.ui.privacy.LocalPrivacyBlur provides privacyBlurActive
     ) {
         EdqiuTheme(
-            themeMode = themeMode
+            themeMode = themeMode,
+            themeStyle = themeStyle
         ) {
             CompositionLocalProvider(LocalAppContainer provides container) {
                 val application = LocalContext.current.applicationContext as Application
@@ -193,6 +200,20 @@ fun EdqiuApp(container: AppContainer) {
                     snackbarController.observe(scope, snackbarHostState, capsuleController)
                 }
 
+                // 应用保持前台时短周期检查独立云控 TTL；网络工作在 IO 上，缓存 revision 驱动界面更新。
+                val cloudControlLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                LaunchedEffect(container, cloudControlLifecycleOwner) {
+                    cloudControlLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        while (true) {
+                            withContext(Dispatchers.IO) {
+                                val proxyUrl = container.proxyPreferences.getProxySettings().toProxyUrl()
+                                com.ed.edqiu.data.xapi.XApiClient.maybeQuietUpgrade(proxyUrl)
+                            }
+                            delay(com.ed.edqiu.data.xapi.XApiClient.CLOUD_CONFIG_TTL_MS)
+                        }
+                    }
+                }
+
                 // 隐私模式进入提示（2026-11-07）：一次性状态胶囊，告知模糊+按住查看语义
                 LaunchedEffect(privacyBlurActive) {
                     if (privacyBlurActive) {
@@ -207,6 +228,13 @@ fun EdqiuApp(container: AppContainer) {
                 // 语义：last_foreground_at 之前的作品视为已看过；离开期间新增数 > 0 才提示。
                 // 首次启动（last=0）不提示，只落时间戳；提示后立刻推进时间戳（同批作品不重复提醒）。
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                    // 每次回到前台检查独立的云控 TTL，不依赖是否配置订阅。
+                    container.globalIoScope.launch {
+                        runCatching {
+                            val proxyUrl = container.proxyPreferences.getProxySettings().toProxyUrl()
+                            com.ed.edqiu.data.xapi.XApiClient.maybeQuietUpgrade(proxyUrl)
+                        }.onFailure { com.ed.edqiu.log.EdqiuLog.w("CloudControl", "前台云控刷新检查失败", it) }
+                    }
                     scope.launch {
                         runCatching {
                             val prefs = application.getSharedPreferences(

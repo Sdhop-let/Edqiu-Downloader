@@ -4,8 +4,6 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -27,10 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -40,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 隐私模式全局开关（2026-11-07）：true = 当前处于隐私模式，
@@ -50,6 +49,17 @@ val LocalPrivacyBlur = androidx.compose.runtime.staticCompositionLocalOf { false
 /** 隐私模式媒体模糊半径。API 31+ Modifier.blur 真高斯；Unbounded 边缘 + 外层 clip
  *  是 GlassSurface 磨砂路径验证过的安全结构（2026-10-22「ColorOS 禁 blur」已证伪）。 */
 private val PrivacyBlurRadius = 28.dp
+
+/** A privacy reveal requires a continuous, stationary three-second press. */
+const val PRIVACY_REVEAL_HOLD_DURATION_MS = 3_000L
+
+/** Pure policy seam for short press, cancelled drag, and completed hold behavior. */
+internal fun shouldRevealAfterPrivacyHold(
+    holdTimedOut: Boolean,
+    gestureCancelled: Boolean,
+    releasedBeforeThreshold: Boolean,
+    pointerStillPressed: Boolean = true,
+): Boolean = holdTimedOut && !gestureCancelled && !releasedBeforeThreshold && pointerStillPressed
 
 /** 媒体面模糊修饰符：API 31+ 真模糊，低版本 no-op（回退交给 PrivacyGateBox 蒙层）。 */
 fun Modifier.privacyBlur(enabled: Boolean): Modifier =
@@ -74,32 +84,69 @@ fun Modifier.privacyRevealGesture(
     return this.pointerInput(enabled, gestureKey) {
         try {
             if (!enabled) return@pointerInput
+            val gestureBounds = size
+            val touchSlop = viewConfiguration.touchSlop
             awaitEachGesture {
-                // 详情只观察按下，不抢走按钮短按；整卡则沿用点击手势的消费规则。
+                // 隐私揭示观察同一指针；按住期间超过 touch slop、滚动接管或第二指加入均取消。
                 val down = awaitFirstDown(
+                    requireUnconsumed = false,
                     pass = if (currentOnTap != null) PointerEventPass.Main else PointerEventPass.Initial,
                 )
                 if (currentOnTap != null) down.consume()
                 try {
-                    var finished = false
-                    val up = withTimeoutOrNull(3000L) {
-                        val result = waitForUpOrCancellation()
-                        finished = true
-                        result
-                    }
-                    if (finished) {
-                        // 松手才允许短按；取消（null）不得点击或显示。
-                        if (up != null && currentOnTap != null) {
-                            up.consume()
-                            currentOnTap?.invoke()
+                    var gestureCancelled = false
+                    var releasedBeforeThreshold = false
+                    var upChange: PointerInputChange? = null
+                    val holdTimedOut = withTimeoutOrNull(PRIVACY_REVEAL_HOLD_DURATION_MS) {
+                        while (!gestureCancelled && !releasedBeforeThreshold) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            when {
+                                change == null -> gestureCancelled = true
+                                !change.pressed -> {
+                                    upChange = change
+                                    releasedBeforeThreshold = !change.isConsumed
+                                    gestureCancelled = change.isConsumed
+                                }
+                                event.changes.any { it.id != down.id && it.pressed } -> gestureCancelled = true
+                                change.isConsumed -> gestureCancelled = true
+                                (change.position - down.position).getDistance() > touchSlop -> gestureCancelled = true
+                                change.position.x < 0f || change.position.y < 0f ||
+                                    change.position.x > gestureBounds.width.toFloat() || change.position.y > gestureBounds.height.toFloat() ->
+                                    gestureCancelled = true
+                            }
                         }
-                    } else {
+                    } == null
+
+                    val reveal = shouldRevealAfterPrivacyHold(
+                        holdTimedOut = holdTimedOut,
+                        gestureCancelled = gestureCancelled,
+                        releasedBeforeThreshold = releasedBeforeThreshold,
+                    )
+                    if (reveal) {
                         currentOnRevealChange(true)
-                        // 满 3 秒后只负责收尾，绝不再派发整卡点击。
-                        // Initial 阶段消费松手，避免子按钮先收到 up 而误触点击。
-                        waitForUpOrCancellation(pass = PointerEventPass.Initial)?.consume()
+                        // Hold threshold is reached: keep this exact cover clear only while the same
+                        // pointer remains stationary. Consume release in Initial so the card won't play.
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            val cancelReveal = change == null || !change.pressed || change.isConsumed ||
+                                event.changes.any { it.id != down.id && it.pressed } ||
+                                (change != null && (change.position - down.position).getDistance() > touchSlop) ||
+                                (change != null && (change.position.x < 0f || change.position.y < 0f ||
+                                    change.position.x > gestureBounds.width.toFloat() || change.position.y > gestureBounds.height.toFloat()))
+                            if (cancelReveal) {
+                                if (change != null && !change.pressed) change.consume()
+                                break
+                            }
+                        }
+                    } else if (releasedBeforeThreshold && !gestureCancelled && currentOnTap != null) {
+                        // Short taps keep their existing click behavior; they never reveal the media.
+                        upChange?.consume()
+                        currentOnTap?.invoke()
                     }
                 } finally {
+                    // Release, movement, scroll takeover, pointer-input cancellation, or leaving hides again.
                     currentOnRevealChange(false)
                 }
             }
@@ -117,8 +164,8 @@ fun Modifier.privacyRevealGesture(
  * - API 31+：Modifier.blur 真高斯；
  * - API < 31：Modifier.blur 无效，回退表面色蒙层 + 「已隐藏」图标（minSdk 24 兜底）。
  *
- * 内容自身若可点击（如媒体库卡片进播放器），按住查看与点击行为并存：
- * 快速点按 = 短暂清晰 + 触发点击（公共模式下播放器也不自动播，二次防护）。
+ * 内容自身若可点击（如媒体库卡片进播放器），短点仍由内容处理点击；稳定按住 3 秒才揭示，
+ * 揭示后的抬起/移动/滚动取消会立即复模糊，且不再派发卡片点击。
  */
 @Composable
 fun PrivacyGateBox(
@@ -132,19 +179,11 @@ fun PrivacyGateBox(
     val legacyMask = active && Build.VERSION.SDK_INT < 31
 
     Box(
-        modifier = modifier.pointerInput(enabled) {
-            if (!enabled) return@pointerInput
-            detectTapGestures(
-                onPress = {
-                    reveal = true
-                    try {
-                        awaitRelease()
-                    } finally {
-                        reveal = false
-                    }
-                }
-            )
-        }
+        modifier = modifier.privacyRevealGesture(
+            enabled = enabled,
+            gestureKey = Unit,
+            onRevealChange = { reveal = it },
+        )
     ) {
         Box(
             modifier = Modifier

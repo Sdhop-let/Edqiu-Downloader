@@ -143,6 +143,12 @@ object SubscriptionManager {
         started = true
         // X GraphQL 客户端配置装载（幂等；queryId 默认值/manifest 缓存）
         XApiClient.init(context)
+        // 云控刷新不再等待首轮订阅延迟/是否存在订阅：应用启动立即检查独立过期时间。
+        scope.launch(Dispatchers.IO) {
+            val appContext = context.applicationContext
+            val proxyUrl = ProxyPreferences(appContext).getProxySettings().toProxyUrl()
+            XApiClient.maybeQuietUpgrade(proxyUrl)
+        }
         scope.launch {
             delay(INITIAL_DELAY_MS)
             while (true) {
@@ -213,7 +219,7 @@ object SubscriptionManager {
         }
         prefs.edit().putLong(KEY_LAST_POLL, now).apply()
 
-        // 2026-10-17：代理开启时静默保鲜 queryId manifest（7 天一次，失败无感不弹窗）
+        // 同时按独立 TTL 检查 queryId manifest 与 2 分钟云控策略缓存（失败静默保留旧值）
         val proxyUrl = ProxyPreferences(appContext).getProxySettings().toProxyUrl()
         XApiClient.maybeQuietUpgrade(proxyUrl)
 

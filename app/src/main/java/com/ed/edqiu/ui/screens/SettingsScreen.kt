@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ed.edqiu.data.model.ProxySettings
 import com.ed.edqiu.data.preferences.CloudSyncPreferences
+import com.ed.edqiu.data.xapi.XApiClient
 import com.ed.edqiu.data.preferences.CookiePreferences
 import com.ed.edqiu.data.preferences.ProxyPreferences
 import com.ed.edqiu.data.preferences.SettingsRepository
@@ -160,6 +161,10 @@ fun DownloaderSettingsPage(
     val proxyPreferences = remember { ProxyPreferences(context) }
     val cookiePreferences = remember { CookiePreferences(context) }
     val cloudSyncPreferences = remember { CloudSyncPreferences(context) }
+    val cloudControlRevision by XApiClient.cloudControlRevision.collectAsStateWithLifecycle(initialValue = 0L)
+    var isRefreshingCloudControls by remember { mutableStateOf(false) }
+    var cloudControlFeedback by remember { mutableStateOf<String?>(null) }
+    var cloudControlFetchedAt by remember { mutableLongStateOf(XApiClient.lastCloudControlRefreshAt()) }
 
     var updateStatus by remember { mutableStateOf<String?>(null) }
     var isUpdatingYtdlp by remember { mutableStateOf(false) }
@@ -247,14 +252,20 @@ fun DownloaderSettingsPage(
         val storedPid = cloudSyncPreferences.providerId
         webDavProviderId = if (webDavProviderOptions.any { it.id == storedPid }) storedPid else "custom"
         if (webDavProviderId != storedPid) cloudSyncPreferences.providerId = webDavProviderId
-        // 2026-10 每网盘独立配置：输入框加载当前选中预设自己的凭证（cfg_{pid}_*）
+        // 每网盘独立配置：已保存值优先；空字段回填当前预设模板（包括重启后首次配置）。
         val account = cloudSyncPreferences.accountFor(webDavProviderId)
-        webDavServerUrl = account.serverUrl
+        val selectedProvider = webDavProviderOptions.firstOrNull { it.id == webDavProviderId }
+        val formDefaults = webDavProviderFormDefaults(
+            provider = selectedProvider,
+            savedServerUrl = account.serverUrl,
+            savedRemotePath = account.remotePath,
+            hasSavedConfig = account.isComplete,
+        )
+        webDavServerUrl = formDefaults.serverUrl
         webDavUsername = account.username
         webDavPassword = account.password
-        // 2026-11-11 城通排障：留空 = 根目录同步（城通 WebDAV 工作空间根即官方地址本身，
-        // 未知子路径一律 401）；不再强制把空路径显示成 "Edqiu" 子目录
-        webDavRemotePath = account.remotePath
+        // 城通远程路径保持空白：其工作空间根即专属 WebDAV 地址，服务运行时也强制用根目录。
+        webDavRemotePath = formDefaults.remotePath
         connectionVerified = account.verified
         lastVerifiedAt = account.verifiedAt
         hasSavedConfig = account.isComplete
@@ -264,6 +275,41 @@ fun DownloaderSettingsPage(
         autoBackupEnabled = cloudSyncPreferences.autoBackupEnabled
         autoBackupDays = cloudSyncPreferences.autoBackupDays
         webDavLoaded = true
+    }
+
+    // SharedPreferences 的云控缓存落盘会增加 revision；更新当前已打开页面而不等重启。
+    LaunchedEffect(cloudControlRevision) {
+        if (cloudControlRevision <= 0L || !webDavLoaded) return@LaunchedEffect
+        val previousOptions = webDavProviderOptions
+        val latestOptions = webDavProvidersWithCloud(XApiClient.webdavPresetsSafe(context))
+        val currentId = webDavProviderId
+        val previousProvider = previousOptions.firstOrNull { it.id == currentId }
+        val latestProvider = latestOptions.firstOrNull { it.id == currentId }
+        webDavProviderOptions = latestOptions
+        cloudControlFetchedAt = XApiClient.lastCloudControlRefreshAt()
+        if (latestProvider == null) {
+            // 云端移除了当前服务商时回退到本地 Custom，恢复其自身隔离的已存凭证。
+            val fallback = latestOptions.firstOrNull { it.id == "custom" } ?: latestOptions.last()
+            val account = cloudSyncPreferences.accountFor(fallback.id)
+            val defaults = webDavProviderFormDefaults(fallback, account.serverUrl, account.remotePath, account.isComplete)
+            webDavProviderId = fallback.id
+            cloudSyncPreferences.providerId = fallback.id
+            webDavServerUrl = defaults.serverUrl
+            webDavUsername = account.username
+            webDavPassword = account.password
+            webDavRemotePath = defaults.remotePath
+            connectionVerified = account.verified
+            lastVerifiedAt = account.verifiedAt
+            hasSavedConfig = account.isComplete
+        } else if (!cloudSyncPreferences.accountFor(currentId).isComplete) {
+            // 只替换未编辑的旧模板值；保留用户正在输入的地址/远程路径。
+            if (webDavServerUrl == previousProvider?.serverUrlTemplate) {
+                webDavServerUrl = latestProvider.serverUrlTemplate
+            }
+            if (webDavRemotePath == previousProvider?.remotePathTemplate) {
+                webDavRemotePath = latestProvider.remotePathTemplate
+            }
+        }
     }
 
     // 后台同步结果提醒（2026-10）：页面在前台时同步完成直接弹反馈；
@@ -326,6 +372,33 @@ fun DownloaderSettingsPage(
                     )
                 )
             }
+    }
+
+    fun refreshCloudControls() {
+        if (isRefreshingCloudControls) return
+        isRefreshingCloudControls = true
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val proxyUrl = proxyPreferences.getProxySettings().toProxyUrl()
+                    XApiClient.refreshCloudControlsNow(proxyUrl)
+                }
+            }
+            cloudControlFetchedAt = XApiClient.lastCloudControlRefreshAt()
+            val (message, kind) = result.fold(
+                onSuccess = { refreshed ->
+                    when {
+                        refreshed.manifestUpdated && refreshed.cloudConfigUpdated -> "云控配置已刷新并应用" to FeedbackKind.SUCCESS
+                        refreshed.anyUpdated -> "部分云控已更新；失败文件保留上次缓存，可重试" to FeedbackKind.NEUTRAL
+                        else -> "云控刷新失败，仍使用上次缓存；请检查网络/代理" to FeedbackKind.ERROR
+                    }
+                },
+                onFailure = { error -> "云控刷新失败：${error.message ?: "网络异常"}" to FeedbackKind.ERROR },
+            )
+            cloudControlFeedback = message
+            inlineFeedback = FeedbackMessage(message, kind)
+            isRefreshingCloudControls = false
+        }
     }
 
     fun checkAppUpdate() {
@@ -726,6 +799,19 @@ fun DownloaderSettingsPage(
                         actionText = if (isCheckingAppUpdate) "检查中" else "检查",
                         onClick = { checkAppUpdate() }
                     )
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
+                    ActionRow(
+                        title = "刷新云控配置",
+                        subtitle = cloudControlFeedback ?: if (cloudControlFetchedAt > 0L) {
+                            "最近更新 ${formatSyncTime(cloudControlFetchedAt)} · 服务商/策略缓存可手动立即拉取"
+                        } else {
+                            "尚未成功获取；应用启动与回到前台会自动检查，也可立即刷新"
+                        },
+                        icon = Icons.Outlined.CloudSync,
+                        busy = isRefreshingCloudControls,
+                        actionText = if (isRefreshingCloudControls) "刷新中" else "立即刷新",
+                        onClick = { refreshCloudControls() }
+                    )
                     // 下载进度内联显示（2026-09-15）：更新下载从模态弹窗移出，期间可继续使用页面
                     if (isDownloadingAppUpdate) {
                         Spacer(Modifier.height(10.dp))
@@ -740,32 +826,34 @@ fun DownloaderSettingsPage(
                             modifier = Modifier.padding(top = 6.dp)
                         )
                     }
-                    // 下载诊断入口（阶段 2 任务书 5.5 下载监控中心）：
+                    // 下载诊断入口（可由 cloud_config.flags.showDownloadDiagnostics 远程显隐）：
                     // 任务阶段 / 引擎健康 / 降级链路，跳转 edqiu_diagnostics 二级页
-                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable { onOpenDiagnostics() }
-                    ) {
-                        Icon(Icons.Outlined.TaskAlt, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "下载诊断",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                "任务阶段 · 引擎健康 · 降级链路监控",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    if (XApiClient.cloudFlagBoolean(XApiClient.CloudFlagKeys.SHOW_DOWNLOAD_DIAGNOSTICS, default = true)) {
+                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { onOpenDiagnostics() }
+                        ) {
+                            Icon(Icons.Outlined.TaskAlt, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "下载诊断",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "任务阶段 · 引擎健康 · 降级链路监控",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.Default.ChevronRight, null, tint = Muted)
                         }
-                        Icon(Icons.Default.ChevronRight, null, tint = Muted)
                     }
                 }
             }
@@ -1083,12 +1171,16 @@ fun DownloaderSettingsPage(
                                 webDavProviderId = provider.id
                                 cloudSyncPreferences.providerId = provider.id
                                 val saved = cloudSyncPreferences.accountFor(provider.id)
-                                webDavServerUrl = saved.serverUrl.ifBlank { provider.serverUrlTemplate }
+                                val formDefaults = webDavProviderFormDefaults(
+                                    provider = provider,
+                                    savedServerUrl = saved.serverUrl,
+                                    savedRemotePath = saved.remotePath,
+                                    hasSavedConfig = saved.isComplete,
+                                )
+                                webDavServerUrl = formDefaults.serverUrl
                                 webDavUsername = saved.username
                                 webDavPassword = saved.password
-                                webDavRemotePath = saved.remotePath.ifBlank {
-                                    provider.remotePathTemplate
-                                }
+                                webDavRemotePath = formDefaults.remotePath
                                 connectionVerified = saved.verified
                                 lastVerifiedAt = saved.verifiedAt
                                 hasSavedConfig = saved.isComplete
@@ -1111,6 +1203,14 @@ fun DownloaderSettingsPage(
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
+                        if (webDavServerUrl.trim().startsWith("http://", ignoreCase = true)) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "HTTP 不加密账号和密码；仅在可信网络使用，服务端支持时优先 HTTPS。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             EdqiuTextField(

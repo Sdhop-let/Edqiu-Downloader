@@ -1,7 +1,6 @@
 # 架构说明
 
-Edqiu 的整体结构：单模块 Android 应用（`com.ed.Edqiu`），Jetpack Compose + Kotlin，
-无 Hilt（手写依赖容器），当前约 226 个 Kotlin 文件（目录规模可能随迭代变化）。
+Edqiu 是单模块 Android 应用（`com.ed.Edqiu`），使用 Jetpack Compose + Kotlin；依赖由手写容器管理，不使用 Hilt。源码文件数量会随迭代变化，本文不固定统计数。
 
 > 本文以**当前源码为准**。早期两份规划文档
 > （`ARCHITECTURE-v2.md`、`system_design.md`，包名仍是 `com.ed.twitterdownload*` 的 TwitterDownloader / XInvox 时期）
@@ -11,10 +10,10 @@ Edqiu 的整体结构：单模块 Android 应用（`com.ed.Edqiu`），Jetpack C
 
 | 项 | 选型 |
 |---|---|
-| UI | Jetpack Compose + Material 3（固定浅/深配色，语义色由 `ui/theme` 统一提供） |
-| 玻璃材质 | `Kyant0/AndroidLiquidGlass`（AGSL 真折射，Android 13+；低版本走自绘回退） |
+| UI | Jetpack Compose + Material 3（经典 / COUI 两种界面风格；每种均独立支持系统 / 浅色 / 深色模式，语义色由 `ui/theme` 提供） |
+| 玻璃材质 | `Kyant0/AndroidLiquidGlass`（AGSL 真折射，Android 13+；应用最低支持 API 33） |
 | 下载 | FXTwitter 直连 / `yt-dlp`（`youtubedl-android`，含 ffmpeg）/ 第三方 API 三级降级；下载前格式实证选型（`VideoSourcePolicy`）；引擎独立云控更新（`YtdlpEngineUpdater`，双通道 + LKG 回退） |
-| 本地存储 | Room 双库（`AppDatabase` v18 媒体/订阅、`EdqiuDatabase` 收件箱/回收站）+ DataStore Preferences |
+| 本地存储 | Room 双库（`AppDatabase` v18 媒体/订阅、`EdqiuDatabase` v12 收件箱/回收站）+ DataStore Preferences |
 | 后台任务 | WorkManager |
 | 注入 | 手写 `di/AppContainer`，无 Hilt |
 | 密钥 | AndroidKeyStore + AES/GCM（登录态、网盘凭证） |
@@ -31,22 +30,22 @@ Edqiu 的整体结构：单模块 Android 应用（`com.ed.Edqiu`），Jetpack C
 
 ```
 app/src/main/java/com/ed/edqiu/
-├── ui/           (79)  Compose 界面：screens / player / detail / list / history / backup /
-│                       settings / onboarding / splash / authors / subscription / privacy /
-│                       components / theme
-├── data/         (57)  本地数据层：Room 双库、DataStore、repository、model、metadata、proxy、backup
-├── backup/        (7)  WebDAV 引擎、凭证与同步相关实现（见 WEBDAV-SYNC.md）
-├── service/      (13)  yt-dlp、直连下载、目录扫描、查重、画质升级、订阅轮询、WebDAV 同步、应用内更新
-├── background/   (10)  WorkManager 后台任务（同步 / 持久队列 / 收件箱备份 / 引擎自更新）
-├── viewmodel/     (4)  ViewModel（经手动 ViewModelFactory 注入）
-├── domain/        (8)  领域策略与推文链接 / ID 提取
-├── downloader/    (7)  FXTwitter、第三方 API、直连下载、视频源选型、媒体清单与引擎健康度
-├── orchestrator/ (26)  统一下载编排、任务状态与策略协调
-├── capture/       (4)  分享 / 选中文本捕获、剪贴板解析、t.co 短链展开
-├── log/           (2)  统一日志门面与敏感信息脱敏
-├── navigation/    (1)  AppNavigation（页面路由）
-├── di/            (2)  AppContainer（手写依赖容器）
-└── provider/      (1)  跨应用媒体读取 Provider（同签名校验）
+├── ui/           Compose 界面：screens / player / detail / list / history / backup /
+│                  settings / onboarding / splash / authors / subscription / privacy /
+│                  components / theme
+├── data/         本地数据层：Room 双库、DataStore、repository、model、metadata、proxy、backup
+├── backup/       WebDAV 引擎、凭证与同步相关实现（见 WEBDAV-SYNC.md）
+├── service/      下载、目录扫描、查重、画质升级、订阅轮询、WebDAV 同步、应用内更新
+├── background/   WorkManager 后台任务（同步 / 持久队列 / 收件箱备份 / 引擎自更新）
+├── viewmodel/    ViewModel（经手动 ViewModelFactory 注入）
+├── domain/       领域策略与推文链接 / ID 提取
+├── downloader/   FXTwitter、Bluesky、第三方 API、视频源选型、媒体清单与引擎健康度
+├── orchestrator/ 统一下载编排、任务状态与策略协调
+├── capture/      分享 / 选中文本捕获、剪贴板解析、t.co 短链展开
+├── log/          统一日志门面与敏感信息脱敏
+├── navigation/   AppNavigation（页面路由）
+├── di/           AppContainer（手写依赖容器）
+└── provider/     跨应用媒体读取 Provider（同签名校验）
 ```
 
 ## 主要链路
@@ -56,8 +55,8 @@ app/src/main/java/com/ed/edqiu/
 ```
 分享面板 / 选中文本 / 手动粘贴
         └─ capture ─→ data(db) 收件箱条目（含回收站、删除可撤销）
-                        └─ downloader（FXTwitter → yt-dlp → 第三方 API 降级；
-                           下载前 VideoSourcePolicy 格式实证选型 / TweetMediaManifest 续传清单）
+                        └─ downloader（X：FXTwitter / yt-dlp / 可选第三方 API 回退；
+                           Bluesky：AppView 解析；下载前 VideoSourcePolicy 选源 / TweetMediaManifest 续传清单）
                                 └─ service（下载 / 断点续传 / pHash 查重 / 画质升级）
                                         └─ 本地媒体 → ui/media（媒体库）→ ui/player（沉浸式播放器）
 
@@ -78,9 +77,12 @@ CloudSyncPreferences（每网盘独立配置 cfg_{pid}_*，测试成功才保存
         └─ 自动：background/WebDavAutoBackupWorker（WorkManager 周期任务）
 ```
 
+服务商模板取自 `x_api_manifest.json:webdavPresets`，自定义入口保留在本地。可选端到端加密媒体同步默认关闭，发布级多设备验收状态见 [WEBDAV-SYNC.md](WEBDAV-SYNC.md)。
+
 ## 相关文档
 
 - [CHANGELOG.md](CHANGELOG.md) — 版本历史
+- [CLOUD_CONTROL.md](CLOUD_CONTROL.md) — 云控文件、TTL 与 flags 消费者
 - [release-automation.md](release-automation.md) — 发版流程
 - [webdav-cloud-backup-guide/](webdav-cloud-backup-guide/webdav-cloud-backup-guide.html) — WebDAV 备份图文指南
 - [design/](design/) — 设计资产：图标源文件、液态玻璃原型（HTML）

@@ -1,7 +1,12 @@
-﻿package com.ed.edqiu.ui.screens
+package com.ed.edqiu.ui.screens
 
 import com.ed.edqiu.data.database.DownloadHistoryEntity
+import com.ed.edqiu.data.model.MediaType
+import com.ed.edqiu.ui.privacy.PRIVACY_REVEAL_HOLD_DURATION_MS
+import com.ed.edqiu.ui.privacy.shouldRevealAfterPrivacyHold
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -46,11 +51,113 @@ class MediaLibraryGroupingTest {
         assertEquals("未知作者", groups.single().author)
     }
 
-    private fun history(id: String, uploader: String, completedAt: Long): DownloadHistoryEntity =
+    @Test
+    fun stacksMixedMediaByNormalizedPostUrlAndSeparatesDifferentStatusIds() {
+        val statusId = "1234567890123"
+        val items = listOf(
+            history(
+                "photo",
+                uploader = "same-author",
+                completedAt = DAY1,
+                url = "https://x.com/alice/status/$statusId/photo/1",
+                mediaType = MediaType.IMAGE,
+            ),
+            history(
+                "video",
+                uploader = "same-author",
+                completedAt = DAY1 + 1,
+                url = "https://mobile.twitter.com/alice/status/$statusId/video/1",
+                mediaType = MediaType.VIDEO,
+            ),
+            history(
+                "another-post",
+                uploader = "same-author",
+                completedAt = DAY1 + 2,
+                url = "https://x.com/alice/status/1234567890124/photo/1",
+                mediaType = MediaType.IMAGE,
+            ),
+        )
+
+        val stacks = groupLibraryMediaByPost(items)
+
+        assertEquals(2, stacks.size)
+        assertEquals("x:$statusId", stacks.first().postKey)
+        assertEquals(listOf("photo", "video"), stacks.first().items.map { it.id })
+        assertTrue(stacks.first().isStack)
+        assertEquals("x:1234567890124", stacks.last().postKey)
+        assertFalse(stacks.last().isStack)
+    }
+
+    @Test
+    fun stacksBskyMediaByCanonicalPostUrl() {
+        val url = "https://bsky.app/profile/alice.bsky.social/post/rkey123"
+        val stacks = groupLibraryMediaByPost(
+            listOf(
+                history("bsky-image", "alice", DAY1, url = url, mediaType = MediaType.IMAGE),
+                history("bsky-video", "alice", DAY1 + 1, url = url, mediaType = MediaType.VIDEO),
+            )
+        )
+
+        assertEquals(1, stacks.size)
+        assertEquals("bsky:alice.bsky.social:rkey123", stacks.single().postKey)
+        assertEquals(listOf("bsky-image", "bsky-video"), stacks.single().items.map { it.id })
+    }
+
+    @Test
+    fun directoryScannedIdsProvideStrictLegacyFallback() {
+        val stacks = groupLibraryMediaByPost(
+            listOf(
+                history("1234567890123_1_IMAGE", "alice", DAY1, mediaType = MediaType.IMAGE),
+                history("1234567890123_2_VIDEO", "alice", DAY1, mediaType = MediaType.VIDEO),
+            )
+        )
+
+        assertEquals(1, stacks.size)
+        assertEquals("x:1234567890123", stacks.single().postKey)
+        assertTrue(stacks.single().isStack)
+    }
+
+    @Test
+    fun unverifiedImportsNeverStackByAuthorDateOrUnrelatedUrl() {
+        val sameUrl = "https://example.com/media/42"
+        val stacks = groupLibraryMediaByPost(
+            listOf(
+                history("import-a", "same-author", DAY1, url = sameUrl),
+                history("import-b", "same-author", DAY1, url = sameUrl),
+            )
+        )
+
+        assertEquals(2, stacks.size)
+        assertTrue(stacks.all { it.postKey == null && !it.isStack })
+    }
+
+    @Test
+    fun privacyModeReservesLongPressForRevealAndStandardModeKeepsQuickSelection() {
+        assertEquals(MediaLibraryGesturePolicy(revealOnLongPress = false, selectOnLongPress = true), mediaLibraryGesturePolicy(false))
+        assertEquals(MediaLibraryGesturePolicy(revealOnLongPress = true, selectOnLongPress = false), mediaLibraryGesturePolicy(true))
+    }
+
+    @Test
+    fun privacyRevealRequiresThreeSecondStationaryHoldAndResetsOnRelease() {
+        assertEquals(3_000L, PRIVACY_REVEAL_HOLD_DURATION_MS)
+        assertFalse(shouldRevealAfterPrivacyHold(holdTimedOut = false, gestureCancelled = false, releasedBeforeThreshold = true))
+        assertTrue(shouldRevealAfterPrivacyHold(holdTimedOut = true, gestureCancelled = false, releasedBeforeThreshold = false))
+        assertFalse(shouldRevealAfterPrivacyHold(holdTimedOut = true, gestureCancelled = true, releasedBeforeThreshold = false))
+        assertFalse(shouldRevealAfterPrivacyHold(holdTimedOut = true, gestureCancelled = false, releasedBeforeThreshold = false, pointerStillPressed = false))
+    }
+
+    private fun history(
+        id: String,
+        uploader: String,
+        completedAt: Long,
+        url: String = "",
+        mediaType: MediaType = MediaType.VIDEO,
+    ): DownloadHistoryEntity =
         DownloadHistoryEntity(
             id = id,
-            url = "",
+            url = url,
             title = "title $id",
+            mediaType = mediaType,
             thumbnail = "",
             uploader = uploader,
             quality = "720p",

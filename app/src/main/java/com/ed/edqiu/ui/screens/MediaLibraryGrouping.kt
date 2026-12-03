@@ -1,6 +1,9 @@
 package com.ed.edqiu.ui.screens
 
 import com.ed.edqiu.data.database.DownloadHistoryEntity
+import com.ed.edqiu.data.model.MediaType
+import com.ed.edqiu.domain.PostRef
+import com.ed.edqiu.domain.PostUrlParser
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -28,6 +31,73 @@ data class LibraryGroup(
 )
 
 private val DAY_LABEL_FORMAT = SimpleDateFormat("MM-dd", Locale.getDefault())
+private val X_STATUS_ID_PATTERN = Regex("\\d{11,25}")
+
+/** One exact post's media; items without a verified platform identity stay isolated. */
+data class LibraryMediaStack(
+    /** Stable, non-display key for expansion state and lazy-grid identity. */
+    val key: String,
+    /** Canonical platform post key, or null for ungrouped legacy/imported media. */
+    val postKey: String?,
+    val items: List<DownloadHistoryEntity>,
+) {
+    val isStack: Boolean get() = items.size > 1
+}
+
+/**
+ * Privacy and selection must never compete for the same long press: private mode reserves the
+ * hold for reveal, while the always-visible toolbar is the independent selection entry.
+ */
+data class MediaLibraryGesturePolicy(
+    val revealOnLongPress: Boolean,
+    val selectOnLongPress: Boolean,
+)
+
+fun mediaLibraryGesturePolicy(privacyMode: Boolean): MediaLibraryGesturePolicy =
+    MediaLibraryGesturePolicy(
+        revealOnLongPress = privacyMode,
+        selectOnLongPress = !privacyMode,
+    )
+
+/**
+ * Stack only media with a verifiable post identity. Prefer the stored work URL and normalize its
+ * platform post reference; old directory-scanned X rows can fall back to the strict
+ * `{statusId}_{index}_{type}` entity ID. Titles, authors, dates, and unknown URLs never group.
+ */
+fun groupLibraryMediaByPost(items: List<DownloadHistoryEntity>): List<LibraryMediaStack> {
+    val grouped = linkedMapOf<String, MutableList<DownloadHistoryEntity>>()
+    val postKeyByKey = mutableMapOf<String, String?>()
+
+    items.forEach { item ->
+        val postKey = verifiedPostKey(item)
+        val key = postKey ?: "media:${item.id}"
+        grouped.getOrPut(key) { mutableListOf() }.add(item)
+        postKeyByKey[key] = postKey
+    }
+
+    return grouped.map { (key, media) ->
+        LibraryMediaStack(key = key, postKey = postKeyByKey[key], items = media.toList())
+    }
+}
+
+private fun verifiedPostKey(item: DownloadHistoryEntity): String? {
+    when (val post = PostUrlParser.parse(item.url)) {
+        is PostRef.Tweet -> return "x:${post.id}"
+        is PostRef.BskyPost -> return "bsky:${post.handle}:${post.rkey}"
+        is PostRef.Instagram -> return "instagram:${post.shortcode}"
+        null -> Unit
+    }
+
+    // Directory-scanned X media may have an empty/non-post sidecar URL. Accept only the stable
+    // `{statusId}_{mediaIndex}_{mediaType}` identity, never a filename/title guess.
+    val idParts = item.id.split('_')
+    if (idParts.size !in 2..3) return null
+    val candidate = idParts.firstOrNull()?.takeIf(X_STATUS_ID_PATTERN::matches) ?: return null
+    val mediaType = runCatching { MediaType.valueOf(idParts.last()) }.getOrNull() ?: return null
+    if (mediaType != item.mediaType) return null
+    if (idParts.size == 3 && idParts[1].toIntOrNull() == null) return null
+    return "x:$candidate"
+}
 
 fun groupLibraryByAuthorDay(items: List<DownloadHistoryEntity>): List<LibraryGroup> {
     data class GroupKey(val author: String, val day: String)
@@ -35,9 +105,10 @@ fun groupLibraryByAuthorDay(items: List<DownloadHistoryEntity>): List<LibraryGro
     val groups = mutableListOf<LibraryGroup>()
     val groupIndexByKey = mutableMapOf<GroupKey, Int>()
 
-    items.forEach { item ->
-        val author = item.uploader.takeIf { it.isNotBlank() } ?: "未知作者"
-        val sortAt = item.publishedAt ?: item.completedAt
+    groupLibraryMediaByPost(items).forEach { stack ->
+        val firstItem = stack.items.first()
+        val author = firstItem.uploader.takeIf { it.isNotBlank() } ?: "未知作者"
+        val sortAt = stack.items.maxOf { it.publishedAt ?: it.completedAt }
         val key = GroupKey(author = author.lowercase(), day = DAY_LABEL_FORMAT.format(Date(sortAt)))
         val existingIndex = groupIndexByKey[key]
         if (existingIndex == null) {
@@ -46,14 +117,14 @@ fun groupLibraryByAuthorDay(items: List<DownloadHistoryEntity>): List<LibraryGro
                 author = author,
                 dayLabel = key.day,
                 sortAt = sortAt,
-                items = listOf(item)
+                items = stack.items
             )
         } else {
             val group = groups[existingIndex]
             groups[existingIndex] = group.copy(
                 // 组内最新媒体时间决定组排序与组头日期
                 sortAt = maxOf(group.sortAt, sortAt),
-                items = group.items + item
+                items = group.items + stack.items
             )
         }
     }
@@ -97,8 +168,10 @@ fun groupLibraryByDownloadDay(items: List<DownloadHistoryEntity>): List<LibraryG
     data class DayKey(val dayStart: Long, val label: String)
     val groups = mutableListOf<LibraryGroup>()
     val indexByDay = mutableMapOf<DayKey, Int>()
-    items.sortedByDescending { it.completedAt }.forEach { item ->
-        val ts = item.completedAt
+    val latestFirstItems = items.sortedByDescending { it.completedAt }
+    groupLibraryMediaByPost(latestFirstItems).forEach { stack ->
+        // Keep all items from one post together, even if a re-download completed on a later day.
+        val ts = stack.items.maxOf { it.completedAt }
         val c = java.util.Calendar.getInstance().apply { timeInMillis = ts }
         val dayStart = c.apply {
             set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
@@ -108,10 +181,10 @@ fun groupLibraryByDownloadDay(items: List<DownloadHistoryEntity>): List<LibraryG
         val existing = indexByDay[key]
         if (existing == null) {
             indexByDay[key] = groups.size
-            groups += LibraryGroup(author = "", dayLabel = key.label, sortAt = dayStart, items = listOf(item))
+            groups += LibraryGroup(author = "", dayLabel = key.label, sortAt = dayStart, items = stack.items)
         } else {
             val g = groups[existing]
-            groups[existing] = g.copy(items = g.items + item)
+            groups[existing] = g.copy(items = g.items + stack.items)
         }
     }
     return groups.sortedByDescending { it.sortAt }

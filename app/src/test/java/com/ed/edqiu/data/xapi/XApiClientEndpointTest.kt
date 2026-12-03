@@ -136,6 +136,53 @@ class XApiClientEndpointTest {
         assertEquals(listOf("custom"), com.ed.edqiu.ui.screens.webDavProvidersWithCloud(emptyList()).map { it.id })
     }
 
+    @Test fun webdavFormDefaultsFillTemplatesAndKeepSavedValues() {
+        val overrides = checkNotNull(
+            XApiClient.validWebdavPresets(
+                JSONArray(
+                    """[
+                    {"id":"clouddrive2","name":"WebDAV 服务","serverUrlTemplate":"http://<内网IP>:19798/dav","remotePathTemplate":"/","description":"局域网 WebDAV"},
+                    {"id":"alipan_clouddrive2","name":"阿里云盘（经 WebDAV 中转）","serverUrlTemplate":"http://<内网IP>:19798/dav","remotePathTemplate":"/阿里云盘/Edqiu","description":"先挂载，非官方直连"},
+                    {"id":"ctfile","name":"城通网盘","serverUrlTemplate":"https://dav.ctfile.com/ws<用户ID>","remotePathTemplate":"","description":"仅会员可用","needsMembership":true}
+                    ]""".trimIndent()
+                )
+            )
+        )
+        val providers = com.ed.edqiu.ui.screens.webDavProvidersWithCloud(overrides)
+
+        val cloudDrive = checkNotNull(providers.firstOrNull { it.id == "clouddrive2" })
+        val cloudDriveDefaults = com.ed.edqiu.ui.screens.webDavProviderFormDefaults(
+            cloudDrive, savedServerUrl = "", savedRemotePath = "", hasSavedConfig = false,
+        )
+        assertEquals("http://<内网IP>:19798/dav", cloudDriveDefaults.serverUrl)
+        assertEquals("/", cloudDriveDefaults.remotePath)
+
+        val aliPan = checkNotNull(providers.firstOrNull { it.id == "alipan_clouddrive2" })
+        val aliPanDefaults = com.ed.edqiu.ui.screens.webDavProviderFormDefaults(aliPan, "", "", hasSavedConfig = false)
+        assertTrue(aliPan.description.contains("非官方直连"))
+        assertEquals("/阿里云盘/Edqiu", aliPanDefaults.remotePath)
+        val saved = com.ed.edqiu.ui.screens.webDavProviderFormDefaults(
+            aliPan, "https://saved.example/dav", "/mine", hasSavedConfig = true,
+        )
+        assertEquals("https://saved.example/dav", saved.serverUrl)
+        assertEquals("/mine", saved.remotePath)
+        // An intentionally blank path in a tested/saved account stays blank instead of being reset to the cloud template.
+        assertEquals("", com.ed.edqiu.ui.screens.webDavProviderFormDefaults(
+            aliPan, "https://saved.example/dav", "", hasSavedConfig = true,
+        ).remotePath)
+
+        val ctfile = checkNotNull(providers.firstOrNull { it.id == "ctfile" })
+        assertTrue(ctfile.needsMembership)
+        assertEquals("", com.ed.edqiu.ui.screens.webDavProviderFormDefaults(ctfile, "", "", hasSavedConfig = false).remotePath)
+        assertEquals("", com.ed.edqiu.ui.screens.webDavProviderFormDefaults(
+            ctfile, "https://saved.example/dav", "/legacy-subdir", hasSavedConfig = true,
+        ).remotePath)
+        val custom = checkNotNull(providers.firstOrNull { it.id == "custom" })
+        val customDefaults = com.ed.edqiu.ui.screens.webDavProviderFormDefaults(custom, "", "", hasSavedConfig = false)
+        assertEquals("", customDefaults.serverUrl)
+        assertEquals("", customDefaults.remotePath)
+    }
+
     @Test fun validWebdavPresetsRejectsMalformed() {
         val cases = listOf(
             """[{"id": "UPPER", "serverUrlTemplate": "https://x.com"}]""",   // id 大写

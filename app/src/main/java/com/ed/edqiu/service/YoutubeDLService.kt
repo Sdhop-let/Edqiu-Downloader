@@ -2,6 +2,10 @@ package com.ed.edqiu.service
 
 import android.content.Context
 import android.util.Log
+import com.ed.edqiu.data.model.DownloadCancelledException
+import com.ed.edqiu.data.repository.DownloadCancellation
+import com.ed.edqiu.downloader.DownloadConcurrencyPolicy
+import com.ed.edqiu.downloader.DownloadTransferGate
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
@@ -53,100 +57,110 @@ object YoutubeDLService {
         expectedStreams: Int = 2,
         /** true = 解析全部产物行（裸 status URL 对多视频推文是 playlist，逐个落位）。 */
         multiVideo: Boolean = false
-    ): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val pid = processId ?: UUID.randomUUID().toString()
-            val progressTracker = YtdlpProgressTracker(expectedStreams)
-            // P1 审计修复（2026-11-21）：输出模板加 [%(id)s]。旧模板 {uploader}/{title}.ext
-            // 无推文 id——yt-dlp 标题 = 作者 + 文案前 72 字符，同作者两条文案开头相同的推文
-            // （模板句/GIF 常见）触发标题碰撞：第二条命中 "has already been downloaded"
-            // 不下载任何内容，旧文件还被改名挂到新推文规约名下（内容错配 + 旧路径悬空）。
-            // id 进文件名后碰撞消失；extractFilePath 同步校验 "已存在" 行的身份。
-            val outputPath = if (playlistIndex != null) {
-                "$outputDir/%(uploader)s/%(title)s_%(playlist_index)s_[%(id)s].%(ext)s"
-            } else {
-                "$outputDir/%(uploader)s/%(title)s_[%(id)s].%(ext)s"
-            }
-            // 从 URL 提取推文 id（.../status/{id} 或 .../status/{id}/video/{n}），
-            // 供 extractFilePath 校验 "has already been downloaded" 行确属本推文
-            val expectedTweetId = url.substringAfterLast("/status/", "")
-                .substringBefore('/').takeIf { it.matches(Regex("\\d+")) }
-
-            val request = YoutubeDLRequest(url).apply {
-                addOption("-f", formatId)
-                addOption("-o", outputPath)
-                addOption("--newline")
-                addOption("--progress-template", YtdlpProgressTracker.PROGRESS_TEMPLATE)
-                // 2026-11-11 提速：X 视频 HLS 自适应流是数百个分片，yt-dlp 默认串行拉取
-                // （一次 1 个 fragment），高延迟代理线路上吞吐被 RTT 串行化——这是
-                // 「网络良好但下载极慢」的主因之一。开 8 并发分片，网页播放器同款策略。
-                addOption("--concurrent-fragments", "8")
-                addOption("--socket-timeout", "30") // 单个 socket 操作 30s 失败，防半开连接永久挂起
-                if (playlistIndex != null) {
-                    addOption("--playlist-items", playlistIndex.toString())
-                } else {
-                    addOption("--no-playlist")
+    ): Result<String> = try {
+        DownloadTransferGate.withPermit(
+            isCancelled = {
+                DownloadTransferGate.isCancellationRequested(processId) { id ->
+                    DownloadCancellation.isCancelled(id)
                 }
-                if (proxyUrl != null) {
-                    addOption("--proxy", proxyUrl)
-                }
-                if (cookieFilePath != null) {
-                    addOption("--cookies", cookieFilePath)
-                }
-            }
-
-            val lastProgressAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
-            // 看门狗：进度停滞超阈值强杀进程（阻塞的 execute 随之返回，任务可进 FAILED 被
-            // retryDueDownloads 捞回；协程取消杀不死阻塞调用，必须杀进程）
-            val watchdog = launch {
-                while (true) {
-                    delay(STALL_CHECK_INTERVAL_MS)
-                    val idleMs = System.currentTimeMillis() - lastProgressAt.get()
-                    if (idleMs > STALL_TIMEOUT_MS) {
-                        Log.w(TAG, "yt-dlp 进度停滞 ${idleMs / 60000}min，强杀进程防永久挂起（pid=$pid）")
-                        runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
-                        return@launch
+            },
+        ) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val pid = processId ?: UUID.randomUUID().toString()
+                    val progressTracker = YtdlpProgressTracker(expectedStreams)
+                    // P1 审计修复（2026-11-21）：输出模板加 [%(id)s]。旧模板 {uploader}/{title}.ext
+                    // 无推文 id——yt-dlp 标题 = 作者 + 文案前 72 字符，同作者两条文案开头相同的推文
+                    // （模板句/GIF 常见）触发标题碰撞：第二条命中 "has already been downloaded"
+                    // 不下载任何内容，旧文件还被改名挂到新推文规约名下（内容错配 + 旧路径悬空）。
+                    // id 进文件名后碰撞消失；extractFilePath 同步校验 "已存在" 行的身份。
+                    val outputPath = if (playlistIndex != null) {
+                        "$outputDir/%(uploader)s/%(title)s_%(playlist_index)s_[%(id)s].%(ext)s"
+                    } else {
+                        "$outputDir/%(uploader)s/%(title)s_[%(id)s].%(ext)s"
                     }
+                    // 从 URL 提取推文 id（.../status/{id} 或 .../status/{id}/video/{n}），
+                    // 供 extractFilePath 校验 "has already been downloaded" 行确属本推文
+                    val expectedTweetId = url.substringAfterLast("/status/", "")
+                        .substringBefore('/').takeIf { it.matches(Regex("\\d+")) }
+
+                    val request = YoutubeDLRequest(url).apply {
+                        addOption("-f", formatId)
+                        addOption("-o", outputPath)
+                        addOption("--newline")
+                        addOption("--progress-template", YtdlpProgressTracker.PROGRESS_TEMPLATE)
+                        // HLS 并发上限显式集中在策略中并由边界测试锁定，避免悄然变成无限并发。
+                        addOption("--concurrent-fragments", DownloadConcurrencyPolicy.YTDLP_HLS_FRAGMENTS.toString())
+                        addOption("--socket-timeout", "30") // 单个 socket 操作 30s 失败，防半开连接永久挂起
+                        if (playlistIndex != null) {
+                            addOption("--playlist-items", playlistIndex.toString())
+                        } else {
+                            addOption("--no-playlist")
+                        }
+                        if (proxyUrl != null) {
+                            addOption("--proxy", proxyUrl)
+                        }
+                        if (cookieFilePath != null) {
+                            addOption("--cookies", cookieFilePath)
+                        }
+                    }
+
+                    val lastProgressAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+                    // 看门狗：进度停滞超阈值强杀进程（阻塞的 execute 随之返回，任务可进 FAILED 被
+                    // retryDueDownloads 捞回；协程取消杀不死阻塞调用，必须杀进程）
+                    val watchdog = launch {
+                        while (true) {
+                            delay(STALL_CHECK_INTERVAL_MS)
+                            val idleMs = System.currentTimeMillis() - lastProgressAt.get()
+                            if (idleMs > STALL_TIMEOUT_MS) {
+                                Log.w(TAG, "yt-dlp 进度停滞 ${idleMs / 60000}min，强杀进程防永久挂起（pid=$pid）")
+                                runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+                                return@launch
+                            }
+                        }
+                    }
+                    val result = try {
+                        YoutubeDL.getInstance().execute(
+                            request,
+                            pid,
+                            { progress, eta, line ->
+                                lastProgressAt.set(System.currentTimeMillis())
+                                // P3 审计修复（2026-11-21）：ETA ≥1h 自解析——随包库的
+                                // StreamProcessExtractor 只认 mm:ss，"01:02:03" 被当 62s；
+                                // 进度本体走 EDQIU 模板不受影响，这里只修显示
+                                onProgress?.invoke(progressTracker.update(progress, line), parseEtaSeconds(line) ?: eta)
+                            }
+                        )
+                    } finally {
+                        watchdog.cancel()
+                    }
+
+                    // Check for errors
+                    if (result.err.isNotBlank() && result.out.isBlank()) {
+                        return@withContext Result.failure(Exception(result.err.trim()))
+                    }
+
+                    // Extract the actual file path from yt-dlp output
+                    val filePaths = if (multiVideo) {
+                        extractAllFilePaths(result.out, outputDir, expectedTweetId)
+                    } else {
+                        listOfNotNull(extractFilePath(result.out, outputDir, expectedTweetId))
+                    }
+                    if (filePaths.isEmpty()) {
+                        return@withContext Result.failure(
+                            Exception("下载完成但无法从 yt-dlp 输出确认产物路径，请重试或反馈日志")
+                        )
+                    }
+                    // 单路径直接返回；多视频以 \n 连接（路径不含换行符），调用方按行拆分逐个落位
+                    Result.success(filePaths.joinToString("\n"))
+                } catch (e: Exception) {
+                    Log.e(TAG, "downloadVideo error", e)
+                    Result.failure(translateLinkerFailure(e))
                 }
             }
-            val result = try {
-                YoutubeDL.getInstance().execute(
-                    request,
-                    pid,
-                    { progress, eta, line ->
-                        lastProgressAt.set(System.currentTimeMillis())
-                        // P3 审计修复（2026-11-21）：ETA ≥1h 自解析——随包库的
-                        // StreamProcessExtractor 只认 mm:ss，"01:02:03" 被当 62s；
-                        // 进度本体走 EDQIU 模板不受影响，这里只修显示
-                        onProgress?.invoke(progressTracker.update(progress, line), parseEtaSeconds(line) ?: eta)
-                    }
-                )
-            } finally {
-                watchdog.cancel()
-            }
-
-            // Check for errors
-            if (result.err.isNotBlank() && result.out.isBlank()) {
-                return@withContext Result.failure(Exception(result.err.trim()))
-            }
-
-            // Extract the actual file path from yt-dlp output
-            val filePaths = if (multiVideo) {
-                extractAllFilePaths(result.out, outputDir, expectedTweetId)
-            } else {
-                listOfNotNull(extractFilePath(result.out, outputDir, expectedTweetId))
-            }
-            if (filePaths.isEmpty()) {
-                return@withContext Result.failure(
-                    Exception("下载完成但无法从 yt-dlp 输出确认产物路径，请重试或反馈日志")
-                )
-            }
-            // 单路径直接返回；多视频以 \n 连接（路径不含换行符），调用方按行拆分逐个落位
-            Result.success(filePaths.joinToString("\n"))
-        } catch (e: Exception) {
-            Log.e(TAG, "downloadVideo error", e)
-            Result.failure(translateLinkerFailure(e))
         }
+    } catch (cancelled: DownloadCancelledException) {
+        Result.failure(cancelled)
     }
 
     /**

@@ -61,4 +61,13 @@ class VideoSourcePolicyTest {
         assertEquals(higher, VideoSourcePolicy.selectBetter(knownBitrate, listOf(higher)))
         assertNull(VideoSourcePolicy.selectBetter(knownBitrate, listOf(knownBitrate.copy(id = "hls", bitrate = 2_100_000))))
     }
+
+    @Test fun maximumResolutionWinsAcrossCandidatesEvenWithLowerBitrate() {
+        val baseline = VideoSourcePolicy.Format("720", 1280, 720, 30.0, 2_000_000)
+        val format1440 = VideoSourcePolicy.Format("1440", 2560, 1440, 30.0, 8_000_000, false, "audio")
+        val format2160 = VideoSourcePolicy.Format("2160", 3840, 2160, 30.0, 3_000_000, false, "audio")
+
+        assertEquals(format2160, VideoSourcePolicy.selectBetter(baseline, listOf(format1440, format2160)))
+        assertEquals("2160+audio", VideoSourcePolicy.selectBetter(baseline, listOf(format1440, format2160))?.selector)
+    }
 }

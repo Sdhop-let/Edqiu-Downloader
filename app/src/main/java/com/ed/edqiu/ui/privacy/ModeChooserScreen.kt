@@ -22,11 +22,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -133,7 +135,7 @@ fun ModeChooserScreen(
                 fontWeight = FontWeight.ExtraBold,
             )
             Text(
-                text = "随时可在 设置 · 外观 中更改",
+                text = "点选下方模式立即进入；之后可在 设置 · 外观与浏览 中更改",
                 color = Color.White.copy(alpha = 0.65f),
                 fontSize = 12.5.sp,
                 modifier = Modifier.padding(top = 6.dp),
@@ -174,7 +176,7 @@ fun ModeChooserScreen(
             // 上次选择外置单行（2026-11-07）：旧版卡内第三行被固定卡高裁掉半截
             Text(
                 text = "上次选择：" + if (lastMode == PrivacyMode.PRIVATE) "标准模式" else "隐私模式",
-                color = Color.White.copy(alpha = 0.45f),
+                color = Color.White.copy(alpha = 0.68f),
                 fontSize = 11.sp,
                 modifier = Modifier.padding(top = 10.dp),
             )
@@ -194,12 +196,12 @@ fun ModeChooserScreen(
                     colors = CheckboxDefaults.colors(
                         checkedColor = Color.White,
                         checkmarkColor = Color(0xFF0B0F0D),
-                        uncheckedColor = Color.White.copy(alpha = 0.55f),
+                        uncheckedColor = Color.White.copy(alpha = 0.72f),
                     ),
                 )
                 Text(
                     text = "不再每次询问，记住此选择",
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = Color.White.copy(alpha = 0.92f),
                     fontSize = 13.sp,
                     modifier = Modifier.padding(start = 2.dp),
                 )
@@ -227,50 +229,64 @@ private fun ModeCard(
     onClick: () -> Unit,
 ) {
     val borderColor =
-        if (selected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f)
+        if (selected) Color.White.copy(alpha = 0.95f) else Color.White.copy(alpha = 0.38f)
     GlassSurface(
         tier = GlassTier.L2,
         shape = RoundedCornerShape(20.dp),
+        tint = if (selected) Color.White else MaterialTheme.colorScheme.primaryContainer,
         // 等高自适应：高度由 Row(IntrinsicSize.Min) 统一取两卡内容较高者，不再固定 168dp
         modifier = modifier
             .border(1.dp, borderColor, RoundedCornerShape(20.dp))
             .pressableNoRipple { onClick() },
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            GlassSurface(
-                tier = GlassTier.L1,
-                shape = CircleShape,
-                modifier = Modifier.size(46.dp)
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp),
-                    )
+                GlassSurface(
+                    tier = GlassTier.L1,
+                    shape = CircleShape,
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = description,
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
             }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = description,
-                color = Color.White.copy(alpha = 0.66f),
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                modifier = Modifier.padding(top = 6.dp),
-            )
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = "$title，当前选择",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(18.dp),
+                )
+            }
         }
     }
 }

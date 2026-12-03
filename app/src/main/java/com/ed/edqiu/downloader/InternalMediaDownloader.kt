@@ -239,10 +239,10 @@ class InternalMediaDownloader(private val context: Context) {
                                 DownloadTaskBus.updateTask(task.id) {
                                     it.copy(progress = 0f, stageMessage = "高画质源失败，切换直连源")
                                 }
-                                downloadFile(item.url, target, proxy, taskId = task.id)
+                                downloadFile(item.url, target, proxy, taskId = task.id, sessionId = "session_$tweetId")
                             }
                         } else {
-                            downloadFile(item.url, target, proxy, taskId = task.id)
+                            downloadFile(item.url, target, proxy, taskId = task.id, sessionId = "session_$tweetId")
                         }
                     } else {
                         // complete = 本路径同文件 sidecar 校验通过，同样属于复用成品
@@ -577,26 +577,39 @@ class InternalMediaDownloader(private val context: Context) {
      * 4. 进度统一 300ms 节流回写 DownloadTaskBus。
      */
     /** 共享原语（internal）：媒体文件下载入口，第三方兜底引擎复用。 */
-    internal fun downloadFile(url: String, target: File, proxy: ProxySettings?, taskId: String? = null) {
-        val dir = target.parentFile
-        // P3 审计修复（2026-11-21）：旧判定 `usableSpace in 1 until MIN` 漏掉
-        // usableSpace == 0（磁盘真正满时预检直接放行）——改为统一 < 判定
-        if (dir != null && dir.usableSpace < MIN_FREE_SPACE_BYTES) {
-            error("存储空间不足（剩余不足 64MB），请清理存储后重试")
+    internal suspend fun downloadFile(
+        url: String,
+        target: File,
+        proxy: ProxySettings?,
+        taskId: String? = null,
+        sessionId: String? = null,
+    ) =
+        DownloadTransferGate.withPermit(
+            isCancelled = {
+                DownloadTransferGate.isCancellationRequested(taskId, sessionId) { id ->
+                    DownloadCancellation.isCancelled(id)
+                }
+            },
+        ) {
+            val dir = target.parentFile
+            // P3 审计修复（2026-11-21）：旧判定 `usableSpace in 1 until MIN` 漏掉
+            // usableSpace == 0（磁盘真正满时预检直接放行）——改为统一 < 判定
+            if (dir != null && dir.usableSpace < MIN_FREE_SPACE_BYTES) {
+                error("存储空间不足（剩余不足 64MB），请清理存储后重试")
+            }
+            val totalBytes = probeRemoteSize(url, proxy)
+            // 旧版整文件 .part（升级前遗留）：按原单流续传逻辑收尾，保持兼容；传探测到的
+            // 总长以便 chunked/未知 Content-Length 响应也能做最终完整性核对。
+            if (File(dir, target.name + ".part").exists()) {
+                downloadSingleStream(url, target, proxy, taskId, totalBytes)
+                return@withPermit
+            }
+            if (totalBytes != null && DownloadConcurrencyPolicy.shouldUseParallelRanges(totalBytes)) {
+                downloadParallel(url, target, proxy, taskId, totalBytes)
+            } else {
+                downloadSingleStream(url, target, proxy, taskId, totalBytes)
+            }
         }
-        val totalBytes = probeRemoteSize(url, proxy)
-        // 旧版整文件 .part（升级前遗留）：按原单流续传逻辑收尾，保持兼容；传探测到的
-        // 总长以便 chunked/未知 Content-Length 响应也能做最终完整性核对。
-        if (File(dir, target.name + ".part").exists()) {
-            downloadSingleStream(url, target, proxy, taskId, totalBytes)
-            return
-        }
-        if (totalBytes != null && totalBytes >= SPLIT_MIN_BYTES) {
-            downloadParallel(url, target, proxy, taskId, totalBytes)
-        } else {
-            downloadSingleStream(url, target, proxy, taskId, totalBytes)
-        }
-    }
 
     /** 构建带代理的 GET 连接（共享原语）：Edqiu UA + 15s 连接 / 30s 读超时 + 跟随重定向。 */
     private fun openConnection(url: String, proxy: ProxySettings?): HttpURLConnection {
@@ -645,7 +658,7 @@ class InternalMediaDownloader(private val context: Context) {
     /**
      * 多线程分段并行下载（2026-11-11 提速：单 TCP 流经代理吞吐受限，跨境高延迟链路
      * 单流往往只有几百 KB/s；X CDN 支持并发 Range 连接——网页播放器本就多连接拉分片）。
-     * - 线程数按文件大小自动分配：8-32MB → 3 段，32-128MB → 4 段，≥128MB → 6 段；
+     * - 线程数按文件大小自动分配：8-32MB → 3 段，32-128MB → 4 段，≥128MB → 6 段（策略测试锁定边界）；
      * - 每段独立连接 + `Range: bytes=start-end` 写独立段文件 `<target>.p<i>`，段级断点续传；
      * - 段响应必须 206（探测过支持 Range）；416 = 段残留越界 → 清段重下；
      * - 任一段 2 次重试后仍失败 → 保留全部段文件抛错，下轮重试只补缺段；
@@ -673,17 +686,12 @@ class InternalMediaDownloader(private val context: Context) {
                 )
             }
         }
-        val threads = when {
-            totalBytes >= 128L * 1024 * 1024 -> 6
-            totalBytes >= 32L * 1024 * 1024 -> 4
-            else -> 3
-        }
+        val rangePlan = DownloadConcurrencyPolicy.planRanges(totalBytes)
+        val threads = rangePlan.size
         val segSize = totalBytes / threads
-        val segFiles = (0 until threads).map { i -> File(dir, target.name + ".p$i") }
-        val segments = (0 until threads).map { i ->
-            val start = i * segSize
-            val end = if (i == threads - 1) totalBytes - 1 else (i + 1) * segSize - 1
-            Triple(i, start, end)
+        val segFiles = rangePlan.map { segment -> File(dir, target.name + ".p${segment.index}") }
+        val segments = rangePlan.map { segment ->
+            Triple(segment.index, segment.start, segment.endInclusive)
         }
         // 续传基线：已有段文件按其长度计入（超长段按段长封顶，写循环内自纠）
         val totalWritten = java.util.concurrent.atomic.AtomicLong(
@@ -1120,23 +1128,9 @@ class InternalMediaDownloader(private val context: Context) {
     private fun JSONObject.firstString(vararg keys: String): String? =
         keys.firstNotNullOfOrNull { key -> optString(key).takeIf { it.isNotBlank() } }
 
-    private fun inferImageExtension(url: String): String {
-        val format = Regex("[?&]format=([a-zA-Z0-9]+)").find(url)?.groupValues?.getOrNull(1)
-        if (format != null && format.lowercase(Locale.ROOT) in IMAGE_EXTENSIONS) return format.lowercase(Locale.ROOT)
-        val ext = url.substringBefore("?").substringAfterLast('.', "jpg").lowercase(Locale.ROOT)
-        return if (ext in IMAGE_EXTENSIONS) ext else "jpg"
-    }
+    private fun inferImageExtension(url: String): String = TweetImageSourcePolicy.extension(url)
 
-    /** pbs.twimg.com 图片 URL 换 name=orig（原图，无 CDN 压缩参数）；已带 name 参数则替换其值。 */
-    private fun toOrigImageUrl(url: String): String = when {
-        // P3 审计修复（2026-11-21）：精确匹配 name 参数——旧 `contains("name=")` 会把
-        // username=/nickname= 等含 name= 子串的参数误判并截出畸形 URL
-        NAME_PARAM.containsMatchIn(url) -> NAME_PARAM.replace(url) { m ->
-            "${m.groupValues[1]}name=orig"
-        }
-        url.contains("?") -> "$url&name=orig"
-        else -> "$url?name=orig"
-    }
+    private fun toOrigImageUrl(url: String): String = TweetImageSourcePolicy.originalUrl(url)
 
     private fun videoDimensions(url: String): Pair<Int, Int>? =
         Regex("/(\\d+)x(\\d+)/").find(url)?.destructured?.let { (width, height) ->
@@ -1177,14 +1171,8 @@ class InternalMediaDownloader(private val context: Context) {
         /** 下载前磁盘最低水位（2026-11-07 审计修复：磁盘满预检）。 */
         private const val MIN_FREE_SPACE_BYTES = 64L * 1024L * 1024L
 
-        /** 分段并行下载的文件大小门槛（2026-11-11 提速）：小于此值单流下载（建 3+ 连接不划算）。 */
-        private const val SPLIT_MIN_BYTES = 8L * 1024L * 1024L
         private val VIDEO_TYPES = setOf("video", "gif", "animated_gif")
         private val IMAGE_TYPES = setOf("photo", "image")
-        // P3 审计修复（2026-11-21）：补 heic/avif——源给出 format=heic/avif 时旧白名单
-        // 落成 .jpg（内容/扩展名不符）
-        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "avif")
-        /** name= 参数（?name= 或 &name=，组1 保留问号/和号）。 */
-        private val NAME_PARAM = Regex("([?&])name=[^&]*")
+
     }
 }

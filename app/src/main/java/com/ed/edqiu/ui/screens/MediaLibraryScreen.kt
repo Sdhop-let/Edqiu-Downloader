@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -275,6 +276,7 @@ fun MediaLibraryScreen(
     // ── S5 多选模式 ──
     var selectionMode by remember { mutableStateOf(false) }
     val selectedIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    val expandedPostStacks = remember { mutableStateMapOf<String, Boolean>() }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
 
     // ── S7 重定位（SAF 文件选择器）与「文件缺失」面板 ──
@@ -516,6 +518,10 @@ fun MediaLibraryScreen(
             else -> groupLibraryByDownloadDay(displayItems)
         }
     }
+    // A post stack is independent from the author/day section; only verified status IDs are combined.
+    val postStacks = remember(displayItems) { groupLibraryMediaByPost(displayItems) }
+    val groupedPostStacks = remember(groups) { groups.map { groupLibraryMediaByPost(it.items) } }
+    val expandedStackKeys = expandedPostStacks.filterValues { it }.keys.toSet()
 
     // ── 播放返回定位（2026-09-30 v1.6.8；2026-09-30 v1.6.9 修复定位失效；2026-10-03 批次D 目标卡片屏幕居中 + 落位高亮）──
     // 卡片封面矩形表（onGloballyPositioned 持续上报，仅可见卡片在表内）
@@ -535,22 +541,48 @@ fun MediaLibraryScreen(
             highlightedPath = null
         }
     }
-    androidx.compose.runtime.LaunchedEffect(locateFilePath, items.size, grouped, filter, sortMode) {
+    // When returning to a member hidden inside a collapsed stack, expand that exact post first.
+    androidx.compose.runtime.LaunchedEffect(locateFilePath, postStacks) {
         val target = locateFilePath ?: return@LaunchedEffect
-        // LazyColumn 内部索引：头部占 index 0；分组模式还要累加各组头部
+        postStacks.firstOrNull { stack -> stack.isStack && stack.items.any { it.filePath == target } }
+            ?.let { expandedPostStacks[it.key] = true }
+    }
+    androidx.compose.runtime.LaunchedEffect(
+        locateFilePath, items.size, grouped, filter, sortMode, selectionMode, expandedStackKeys
+    ) {
+        val target = locateFilePath ?: return@LaunchedEffect
+        // Grid index includes the main header, section headers, and one stack preview or expanded stack header.
         val lazyIndex = if (grouped) {
             var acc = 1
             var found = -1
-            groups.forEach { group ->
-                if (found < 0) {
-                    val pos = group.items.indexOfFirst { it.filePath == target }
-                    if (pos >= 0) found = acc + pos
+            groups.forEachIndexed { groupIndex, _ ->
+                acc += 1 // author/day section header
+                groupedPostStacks.getOrNull(groupIndex).orEmpty().forEach { stack ->
+                    val expanded = stack.isStack && (selectionMode || stack.key in expandedStackKeys)
+                    val position = stack.items.indexOfFirst { it.filePath == target }
+                    if (found < 0 && position >= 0) found = acc + if (expanded) 1 + position else 0
+                    acc += when {
+                        !stack.isStack -> 1
+                        expanded -> 1 + stack.items.size
+                        else -> 1
+                    }
                 }
-                acc += 1 + group.items.size
             }
             found
         } else {
-            displayItems.indexOfFirst { it.filePath == target }.takeIf { it >= 0 }?.plus(1) ?: -1
+            var acc = 1 // main LibraryHeader
+            var found = -1
+            postStacks.forEach { stack ->
+                val expanded = stack.isStack && (selectionMode || stack.key in expandedStackKeys)
+                val position = stack.items.indexOfFirst { it.filePath == target }
+                if (found < 0 && position >= 0) found = acc + if (expanded) 1 + position else 0
+                acc += when {
+                    !stack.isStack -> 1
+                    expanded -> 1 + stack.items.size
+                    else -> 1
+                }
+            }
+            found
         }
         if (lazyIndex < 0) {
             // 2026-10-03 批次D 筛选兜底：目标不在当前筛选视图时切回「全部作品」后返回，
@@ -777,7 +809,7 @@ fun MediaLibraryScreen(
                 )
             }
             if (grouped) {
-                groups.forEach { group ->
+                groups.forEachIndexed { groupIndex, group ->
                     val headerKey = "group_${group.author}_${group.dayLabel}"
                     // 2026-10-20：分组节头改吸顶 + 共享组件 StickySectionHeader
                     //（对齐 edqiu-screens-content.html 媒体库规格：82% 表面 + 头像 + 作者·日期 + 计数）
@@ -798,10 +830,40 @@ fun MediaLibraryScreen(
                             )
                         }
                     }
-                    items(group.items, key = { it.id }) { entity -> cardFor(entity) }
+                    renderLibraryPostStacks(
+                        stacks = groupedPostStacks.getOrNull(groupIndex).orEmpty(),
+                        selectionMode = selectionMode,
+                        expandedPostKeys = expandedStackKeys,
+                        onToggleExpanded = { key ->
+                            if (expandedPostStacks[key] == true) expandedPostStacks.remove(key)
+                            else expandedPostStacks[key] = true
+                        },
+                        onStartSelection = { stack ->
+                            if (!selectionMode) {
+                                selectionMode = true
+                                selectedIds.addAll(stack.items.map { it.id })
+                            }
+                        },
+                        cardFor = cardFor,
+                    )
                 }
             } else {
-                items(displayItems, key = { it.id }) { entity -> cardFor(entity) }
+                renderLibraryPostStacks(
+                    stacks = postStacks,
+                    selectionMode = selectionMode,
+                    expandedPostKeys = expandedStackKeys,
+                    onToggleExpanded = { key ->
+                        if (expandedPostStacks[key] == true) expandedPostStacks.remove(key)
+                        else expandedPostStacks[key] = true
+                    },
+                    onStartSelection = { stack ->
+                        if (!selectionMode) {
+                            selectionMode = true
+                            selectedIds.addAll(stack.items.map { it.id })
+                        }
+                    },
+                    cardFor = cardFor,
+                )
             }
         }
     }
@@ -1492,6 +1554,199 @@ private fun EmptyLibraryState(onScan: () -> Unit) {
     }
 }
 
+private fun LazyGridScope.renderLibraryPostStacks(
+    stacks: List<LibraryMediaStack>,
+    selectionMode: Boolean,
+    expandedPostKeys: Set<String>,
+    onToggleExpanded: (String) -> Unit,
+    onStartSelection: (LibraryMediaStack) -> Unit,
+    cardFor: @Composable (DownloadHistoryEntity) -> Unit,
+) {
+    stacks.forEach { stack ->
+        when {
+            !stack.isStack -> items(stack.items, key = { it.id }) { cardFor(it) }
+            selectionMode || stack.key in expandedPostKeys -> {
+                item(
+                    key = "post_stack_header_${stack.key}",
+                    span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) },
+                ) {
+                    PostStackExpandedHeader(
+                        stack = stack,
+                        canCollapse = !selectionMode,
+                        onCollapse = { onToggleExpanded(stack.key) },
+                    )
+                }
+                items(stack.items, key = { it.id }) { cardFor(it) }
+            }
+            else -> item(key = "post_stack_${stack.key}") {
+                PostMediaStackCard(
+                    stack = stack,
+                    onExpand = { onToggleExpanded(stack.key) },
+                    onLongPress = { onStartSelection(stack) },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PostMediaStackCard(
+    stack: LibraryMediaStack,
+    onExpand: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val gesturePolicy = mediaLibraryGesturePolicy(LocalPrivacyBlur.current)
+    val previewItems = stack.items.take(3).asReversed()
+    val imageCount = stack.items.count { it.mediaType == MediaType.IMAGE }
+    val videoCount = stack.items.count { it.mediaType == MediaType.VIDEO }
+    com.ed.edqiu.ui.components.ContentSurface(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onExpand,
+                onLongClick = if (gesturePolicy.selectOnLongPress) onLongPress else null,
+            ),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clipToBounds(),
+            ) {
+                PrivacyGateBox(
+                    enabled = gesturePolicy.revealOnLongPress,
+                    modifier = Modifier.matchParentSize().clipToBounds(),
+                ) {
+                    previewItems.forEachIndexed { index, entity ->
+                        val inset = ((previewItems.lastIndex - index) * 7).dp
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(inset)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black),
+                        ) {
+                            ThumbnailWithFallback(
+                                thumbnailUrl = entity.thumbnail,
+                                videoFilePath = entity.filePath,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                                frameOffsetSeconds = ((entity.mediaIndex ?: 1).coerceAtLeast(1) * 1.7f).coerceAtMost(12f),
+                                preferLocalFrame = entity.thumbnail.isBlank(),
+                            )
+                            if (entity.mediaType == MediaType.VIDEO) {
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.45f),
+                                    shape = CircleShape,
+                                    modifier = Modifier.align(Alignment.Center),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.PlayArrow,
+                                        contentDescription = "视频",
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(5.dp).size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (stack.items.size > previewItems.size) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    ) {
+                        Text(
+                            text = "+${stack.items.size - previewItems.size}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                if (gesturePolicy.revealOnLongPress) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    ) {
+                        Text(
+                            text = "按住 3 秒查看",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.Collections,
+                    contentDescription = "同一链接下的媒体作品堆叠预览",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "同一链接 · ${stack.items.size} 个媒体",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = listOfNotNull(
+                            "${imageCount} 张图片".takeIf { imageCount > 0 },
+                            "${videoCount} 个视频".takeIf { videoCount > 0 },
+                        ).joinToString(" · "),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(Icons.Outlined.ViewAgenda, contentDescription = "展开媒体", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostStackExpandedHeader(
+    stack: LibraryMediaStack,
+    canCollapse: Boolean,
+    onCollapse: () -> Unit,
+) {
+    val imageCount = stack.items.count { it.mediaType == MediaType.IMAGE }
+    val videoCount = stack.items.count { it.mediaType == MediaType.VIDEO }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "同一链接 · ${stack.items.size} 个媒体",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "${imageCount} 张图片 · ${videoCount} 个视频，可逐项操作",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (canCollapse) TextButton(onClick = onCollapse) { Text("收起") }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GridMediaCard(
@@ -1525,6 +1780,8 @@ private fun GridMediaCard(
     // 共享封面过渡：封面区域窗口坐标边界，点击时作为「封面飞入全屏」几何起点
     var coverBounds by remember { mutableStateOf<Rect?>(null) }
     val frameOffset = ((entity.mediaIndex ?: 1).coerceAtLeast(1) * 1.7f).coerceAtMost(12f)
+    val privacyMode = LocalPrivacyBlur.current
+    val gesturePolicy = mediaLibraryGesturePolicy(privacyMode)
 
     // 落位脉冲（限时 3s 后转静态描边——无限脉冲=持续帧源，冻结攻坚定案）
     val pulseColor = MaterialTheme.colorScheme.primary
@@ -1566,7 +1823,7 @@ private fun GridMediaCard(
             // 多选模式：点按=切换选中；常态：点按=播放，长按=进入多选并选中（S5）
             .combinedClickable(
                 onClick = { if (selectionMode) onToggleSelect() else onPlay(coverBounds) },
-                onLongClick = onLongPress
+                onLongClick = if (gesturePolicy.selectOnLongPress) onLongPress else null
             )
     ) {
         Column {
@@ -1583,7 +1840,7 @@ private fun GridMediaCard(
                 // 隐私模式（2026-11-07）：封面模糊+按住查看；播放钮/时长/菜单保持清晰。
                 // clipToBounds 把模糊外溢裁回封面矩形，不污染下方信息行
                 PrivacyGateBox(
-                    enabled = LocalPrivacyBlur.current,
+                    enabled = gesturePolicy.revealOnLongPress,
                     modifier = Modifier.matchParentSize().clipToBounds()
                 ) {
                     ThumbnailWithFallback(
@@ -1595,6 +1852,21 @@ private fun GridMediaCard(
                         preferLocalFrame = entity.thumbnail.isBlank()
                     )
                     Box(modifier = Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.08f)))
+                }
+                if (gesturePolicy.revealOnLongPress) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    ) {
+                        Text(
+                            text = "按住 3 秒查看",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
                 }
                 // 播放指示（视频）：中央半透明圆钮
                 if (entity.mediaType == MediaType.VIDEO) {

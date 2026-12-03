@@ -128,7 +128,9 @@ class MainActivity : ComponentActivity() {
             //（与全 app 固定 iOS 配色完全脱节）。开屏/引导/主界面三段统一 EdqiuTheme
             val themeMode by container.settingsRepository.themeModeFlow
                 .collectAsState(initial = com.ed.edqiu.ui.theme.ThemeMode.SYSTEM)
-            com.ed.edqiu.ui.theme.EdqiuTheme(themeMode = themeMode) {
+            val themeStyle by container.settingsRepository.themeStyleFlow
+                .collectAsState(initial = com.ed.edqiu.ui.theme.ThemeStyle.CLASSIC)
+            com.ed.edqiu.ui.theme.EdqiuTheme(themeMode = themeMode, themeStyle = themeStyle) {
                 if (showSplash) {
                     // remember 必须！否则每次重组 splashDone 重置为 false → 永远停在开屏
                     var splashDone by remember { mutableStateOf(false) }

@@ -14,16 +14,16 @@ import androidx.compose.ui.graphics.luminance
  * - 旧方案（~v1.6.5）：强调色种子 × 6 种 TonalStyle × 2 种 MonetSpec 自由组合派生；
  * - 单一色源方案（v1.6.6~v1.8.0）：壁纸取色开 = 系统 Monet / 壁纸主色种子派生，
  *   关 = 强调色种子 materialkolor 派生全套；
- * - 固定配色方案（v1.9.x）：Monet 壁纸动态取色彻底移除（含 materialkolor 引擎与全部取色分支），
- *   配色 = 固定 iOS 式中性面（浅/深两套，见 [FixedScheme.kt]）+ 单一强调色 tint 注入；
- * - **本方案**：强调色功能整体移除——tint 全局固定 iOS 绿（[FIXED_ACCENT]），
- *   EdqiuTheme 不再接受颜色参数，壁纸/设置变化均不影响任何界面颜色。
+ * - 固定配色方案（v1.9.x）：Monet 壁纸动态取色彻底移除；经典样式继续使用固定 iOS 中性面；
+ * - COUI 风格作为独立可选 palette/shapes，使用相同 Material 3 令牌，不修改字号或玻璃强度设置；
+ * - 深浅色仍由 ThemeMode 单独控制，未设置风格的旧用户保持经典样式。
  *
- * 背景与卡片同源结构不变：GlassBackground 直接取 ColorScheme 中性面，全部为固定值。
+ * 固定配色不由壁纸驱动；玻璃材质参数仍由用户偏好独立控制。
  */
 @Composable
 fun EdqiuTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeStyle: ThemeStyle = ThemeStyle.CLASSIC,
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
@@ -34,13 +34,15 @@ fun EdqiuTheme(
         ThemeMode.DARK -> true
     }
 
-    val colorScheme: ColorScheme =
-        if (dark) fixedDarkColorScheme() else fixedLightColorScheme()
+    val colorScheme: ColorScheme = when (themeStyle) {
+        ThemeStyle.CLASSIC -> if (dark) fixedDarkColorScheme() else fixedLightColorScheme()
+        ThemeStyle.COUI -> if (dark) couiDarkColorScheme() else couiLightColorScheme()
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
-        shapes = Shapes,
+        shapes = if (themeStyle == ThemeStyle.COUI) CouiShapes else Shapes,
         content = content
     )
 }

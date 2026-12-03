@@ -89,7 +89,7 @@ URL 类风险整体定级 P2：媒体 URL 多为 CDN 直链无签名参数，但
 
 - 来源：`https://raw.githubusercontent.com/Sdhop-let/Edqiu-Downloader/main/x_api_manifest.json`（`XApiClient.kt:73-74`），无代理时依赖用户代理通道。
 - 校验：**只有形状白名单**——queryId `^[A-Za-z0-9_-]{10,}$`、bearer 形状、fxHosts/bskyEndpoint 必须 `https://` 主机形态、webdavPresets id/模板形态、announcements url 须 https（`:389-397,529-606`）。**无签名、无哈希校验**。
-- **当前信任根 = GitHub raw TLS + 仓库写权限 + 「形状合法即接受」**。仓库被攻破（或 GitHub 账号被盗）即可把全部客户端的解析 API（fxHosts）、Bluesky 端点、WebDAV 预设模板、公告热重定向到任意 https 主机，最长 7 天 TTL（公告加速 1h）。后果评估：媒体下载无内容签名校验，恶意实例可返回任意媒体文件（用户误下载内容风险，非代码执行）；代码执行需要配合 §6 引擎链，单独不构成 RCE。定级 P1-3。
+- **当前信任根 = GitHub raw TLS + 仓库写权限 + 形状校验（不签名）**。清单的 fxHosts / bskyEndpoint 受内置域后缀基准约束，但 `allowedHostSuffixes` 可云控扩展，`webdavPresets` 的 HTTPS 模板也没有固定服务商域名 allowlist；仓库或账号被攻破仍可能重定向到攻击者控制的 HTTPS 主机。当前 APK 云控刷新上限 2 分钟（旧版保留原 TTL）。后果评估：媒体下载无内容签名校验，恶意实例可返回任意媒体文件（用户误下载内容风险，非代码执行）；代码执行需要配合 §6 引擎链，单独不构成 RCE。定级 P1-3。
 
 ### 5.3 updater.txt
 
@@ -122,7 +122,7 @@ URL 类风险整体定级 P2：媒体 URL 多为 CDN 直链无签名参数，但
 | **P0** | 无 | — | — |
 | **P1-1** | yt-dlp 引擎云更链路无签名/官方哈希校验，且 release JSON 与二进制同走 gh-proxy 第三方镜像——镜像被攻破/作恶可投递与「伪造元数据 size」一致的恶意 zipapp（试运行可正常通过），形成**任意代码执行**通道（墙内用户主走镜像通道，暴露面现实存在） | `YtdlpEngineUpdater.kt:78,422-432,453-471,401-415`；`engine/ytdlp-manifest.json` | 利用 GitHub release API 的资产 digest（或上游发布物官方 sha256SUMS）做固定哈希校验，哈希来源与下载源分离（如哈希走代理直连、二进制允许镜像）；LKG 清单内固化 verified 哈希 |
 | **P1-2** | `usesCleartextTraffic="true"` 全局放行明文 HTTP，无 networkSecurityConfig 收窄——WebDAV Basic Auth 明文凭证可被同网络截获；同时放开了其他所有域名的明文通信 | `AndroidManifest.xml:51,58-62` | 引入 `networkSecurityConfig`：默认 cleartextTrafficPermitted=false，仅对用户显式填写的 http WebDAV 场景引导/警示（无法按域名动态白名单时，至少在设置页对 http 地址强提示） |
-| **P1-3** | 云控清单（x_api_manifest.json）无签名校验，形状白名单接受**任意 https 主机**写入 fxHosts/bskyEndpoint/WebDAV 模板——仓库或 GitHub 账号被攻破即全体客户端解析通道重定向（TTL 最长 7 天）；下载内容无完整性校验 | `XApiClient.kt:73-74,371-439,529-543` | 清单附 Ed25519/Minisign 签名文件 + APK 内置公钥验签；过渡方案：fxHosts 收敛为域名后缀白名单（如限 *.fxtwitter.com 系）+ 换源公告改走 Play 式慢通道 |
+| **P1-3** | 云控清单（x_api_manifest.json）无签名验签；fxHosts/bskyEndpoint 默认受域后缀 allowlist 限制，但 `allowedHostSuffixes` 可云控扩展、WebDAV HTTPS 模板不固定到已知域名——仓库或账号被攻破仍可能重定向相关客户端请求（当前 APK TTL 上限 2 分钟，旧版保留历史 TTL）；下载内容无完整性校验 | `XApiClient.kt:73-74,371-439,529-543` | 清单附 Ed25519/Minisign 签名文件 + APK 内置公钥验签；过渡方案：fxHosts 收敛为域名后缀白名单（如限 *.fxtwitter.com 系）+ 换源公告改走 Play 式慢通道 |
 | **P2-1** | `third_party_api.xml`（API Key 密文）未加入云备份/D2D 排除清单——密文随 Android 云备份离开设备（Keystore 密钥不迁移，恢复后解密失败回空，无明文实害，但密文离设备不必要） | `ThirdPartyApiPreferences.kt:16-17`；`data_extraction_rules.xml` / `full_backup_content.xml` | 两份排除清单各加一行 `<exclude domain="sharedpref" path="third_party_api.xml" />` |
 | **P2-2** | release 包未剥离日志（不混淆）且无统一 Log Redactor；多处 `Log.w/d` 打印完整 URL，其中 `DirectoryScanner.kt:74` 批量泄露用户下载历史 URL/作者名（行为画像），`InternalMediaDownloader` 4 处 + `MetadataFetcher` 1 处泄露访问目标 | `app/build.gradle.kts:82`；§3.2 表 | 引入统一日志门面（release 自动降级/脱敏 URL query+path），或开启 minify + release 剔除 Log.d/v；至少修复 DirectoryScanner 的历史 URL 日志 |
 | **P2-3** | `allowInsecureTls` 开启后 trustAll + hostnameVerifier 恒真，WebDAV 凭证与备份内容可被 MITM；开关默认关但 UI 无强风险提示的证据 | `WebDavEngine.kt:103,139-150` | UI 明示「证书不校验，凭证可被截获」；可加仅限私网 IP 提示/限定 |

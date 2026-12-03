@@ -96,6 +96,27 @@ fun webDavProvidersWithCloud(
     return providers + custom
 }
 
+/** Form values shown for the selected provider, preferring user-saved values over cloud templates. */
+data class WebDavProviderFormDefaults(
+    val serverUrl: String,
+    val remotePath: String,
+)
+
+fun webDavProviderFormDefaults(
+    provider: WebDavProvider?,
+    savedServerUrl: String,
+    savedRemotePath: String,
+    hasSavedConfig: Boolean,
+): WebDavProviderFormDefaults = WebDavProviderFormDefaults(
+    serverUrl = if (hasSavedConfig) savedServerUrl else savedServerUrl.ifBlank { provider?.serverUrlTemplate.orEmpty() },
+    remotePath = when {
+        // 城通子路径会导致鉴权失败；与同步引擎保持一致，始终展示工作空间根。
+        provider?.id == "ctfile" -> ""
+        hasSavedConfig -> savedRemotePath
+        else -> savedRemotePath.ifBlank { provider?.remotePathTemplate.orEmpty() }
+    },
+)
+
 /**
  * 横向滚动的网盘预设胶囊 chips。
  *

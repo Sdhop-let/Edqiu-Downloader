@@ -1,4 +1,4 @@
-﻿package com.ed.edqiu.ui.settings
+package com.ed.edqiu.ui.settings
 
 import com.ed.edqiu.ui.util.pressableNoRipple
 import android.content.Intent
@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -82,6 +83,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,6 +108,7 @@ import com.ed.edqiu.ui.components.FeedbackDialog
 import com.ed.edqiu.ui.navigation.LocalSnackbarController
 import com.ed.edqiu.ui.navigation.SnackbarController
 import com.ed.edqiu.ui.theme.ThemeMode
+import com.ed.edqiu.ui.theme.ThemeStyle
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -1034,6 +1037,7 @@ private fun ThemeSettingsSection(
     snackbar: SnackbarController
 ) {
     val themeMode by settings.themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+    val themeStyle by settings.themeStyleFlow.collectAsStateWithLifecycle(initialValue = ThemeStyle.CLASSIC)
     val blurIntensity by settings.blurIntensityFlow.collectAsStateWithLifecycle(initialValue = 0.6f)
     val glassTransparency by settings.glassTransparencyFlow.collectAsStateWithLifecycle(initialValue = 0.6f)
     val refractionIntensity by settings.refractionIntensityFlow.collectAsStateWithLifecycle(initialValue = 0.6f)
@@ -1082,14 +1086,24 @@ private fun ThemeSettingsSection(
             onSelect = { mode -> scope.launch { settings.setThemeMode(mode) } }
         )
 
+        GroupCard(
+            title = "界面风格",
+            description = "与深浅色模式独立；经典保持原样，COUI 使用暖色与柔圆角，不改字号或玻璃强度"
+        ) {
+            ThemeStyleSegmented(
+                selected = themeStyle,
+                onSelect = { style -> scope.launch { settings.setThemeStyle(style) } }
+            )
+        }
+
         // ===== 浏览模式（2026-11-07 隐私模式）：隐私模式=媒体全量模糊+按住查看 =====
         GroupCard(
             title = "浏览模式",
-            description = "隐私模式将视频/图片模糊防偷看，按住可临时查看；也可在每次启动时选择"
+            description = "隐私模式会模糊视频与图片，按住可临时查看；可设置为每次启动时询问"
         ) {
             PrivacyModeOptionRow(
                 title = "标准模式",
-                subtitle = "媒体正常显示（默认）",
+                subtitle = "媒体原样显示，适合独处时浏览",
                 selected = privacyMode == com.ed.edqiu.data.preferences.PrivacyMode.PRIVATE,
                 onClick = {
                     com.ed.edqiu.data.preferences.PrivacyModeStore.setMode(
@@ -1099,7 +1113,7 @@ private fun ThemeSettingsSection(
             )
             PrivacyModeOptionRow(
                 title = "隐私模式",
-                subtitle = "媒体模糊防偷看，按住临时查看",
+                subtitle = "公共场合防偷看；按住可临时查看",
                 selected = privacyMode == com.ed.edqiu.data.preferences.PrivacyMode.PUBLIC,
                 onClick = {
                     com.ed.edqiu.data.preferences.PrivacyModeStore.setMode(
@@ -1512,6 +1526,64 @@ private fun ThemeSegmented(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 14.sp,
                         color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Palette selector stays independent of the existing system/light/dark control. */
+@Composable
+private fun ThemeStyleSegmented(selected: ThemeStyle, onSelect: (ThemeStyle) -> Unit) {
+    GlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        tier = GlassTier.L1,
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
+            ThemeStyle.entries.forEach { style ->
+                val isSelected = style == selected
+                val foreground = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                            else Color.Transparent
+                        )
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(style) }
+                        )
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (style == ThemeStyle.COUI) Icons.Outlined.Palette else Icons.Outlined.Style,
+                        contentDescription = null,
+                        tint = foreground,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = style.label,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = foreground
+                    )
+                    Text(
+                        text = if (style == ThemeStyle.COUI) "暖色与柔圆角" else "原配色与圆角",
+                        fontSize = 10.sp,
+                        color = foreground.copy(alpha = if (isSelected) 0.88f else 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

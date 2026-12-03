@@ -1,15 +1,15 @@
 # 功能与代码映射审计报告（FEATURE_MATRIX）
 
 > 审计子任务：任务书 1.2 节「功能与代码映射审计」
-> 仓库：`D:/Edqiu/repo`，分支 `main`，Commit `5f18ab7`（feat: E-0.1.3 Bluesky 下载通道）
+> 审计范围：原始基线为 2026-11-28 E-0.1.3；2026-12-04 按当前 E-0.1.5 主线补核下载、媒体库、播放器、COUI 与云控实现。本文不替代真机/服务商端到端验收。
 > 模块：单模块 `:app`（Kotlin + Jetpack Compose + Room + WorkManager + Media3）
-> 日期：2026-11-28。审计方式：静态读码（169 个 Kotlin 文件逐包定位 + 关键类全文/片段阅读）。所有「已实现」判断均引用真实类/函数与行号；未读到实现细节的条目单独标注「未逐行验证」。
+> 日期：2026-12-04（静态源码复核；未做本轮真机/端到端云盘验收）。首次基线于 2026-11-28 建立；具体未逐行核验项仍保留“未验证”标注。
 
 ---
 
 ## 1. 审计方法与范围
 
-- **范围**：`app/src/main/java/com/ed/edqiu` 全部 169 个 `.kt` 文件的包结构梳理；对 10 项功能逐项追踪「入口 UI → ViewModel → Repository → DataSource/Engine → DB/文件系统」调用链；另覆盖根目录 `engine/ytdlp-manifest.json`、`x_api_manifest.json`（云控清单）与 `AndroidManifest.xml`。
+- **原始范围（2026-11-28）**：当时的 169 个 `.kt` 文件包结构与 10 项入口→数据/引擎调用链；2026-12-04 仅对本报告显式更新的下载、媒体库、播放器/主题、数据库与云控条目做增量复核，未声称重审全库。
 - **方法**：先 `find` 列全包结构 → 按功能域读关键类全文（DownloadRepository / DownloaderClient / SavedLinkRepository / AppDatabase / EdqiuDatabase / DownloadQueueWorker / WebDavSyncService / PlayerViewModel / SubscriptionManager 等）→ `grep` 交叉验证（MediaScannerConnection、MediaStore、PictureInPicture、ClipboardManager、favorite、Room migration 等）。
 - **铁律执行**：未读实现的判断一律降级为「部分实现/未验证」；文件名不作为实现证据。
 
@@ -32,8 +32,8 @@ com.ed.edqiu
 ├── data/
 │   ├── db/       EdqiuDatabase(xinvox.db v12)、SavedLinkDao、DeletedLinkHistoryDao、
 │   │             Converters、model(SavedLink/DeletedLinkHistory)
-│   ├── database/ AppDatabase(twitter_downloader.db v17)、DownloadHistoryEntity/Dao、
-│   │             SubscriptionEntity/Dao、SubscriptionMessageEntity/Dao
+│   ├── database/ AppDatabase(twitter_downloader.db v18)、媒体域与订阅 entities/DAOs、
+│   │             包括 PlaybackProgressEntity/Dao
 │   ├── repository/ SavedLinkRepository、DownloaderClient、DownloadRepository、
 │   │             DownloadTaskBus、DownloadCancellation、DownloadRetryPolicy、
 │   │             DownloadMonitor、HistoryRepository、LinkHistoryRepository、
@@ -159,7 +159,7 @@ sequenceDiagram
 - **降级路由**：`HlsBetterSourceException` → yt-dlp 指定格式 → 失败再回退内部直下（DownloaderClient.kt:186-209，注释自证该异常 2026-11-20 后已无抛出点=死路径）；Bluesky 视频→yt-dlp HLS，图片→`InternalMediaDownloader.downloadFile` 直下 + `bskyMediaHosts` 候选序重试（DownloaderClient.kt:384-440）。
 - **熔断/亲和**：`downloader/DownloadEngineHealth`（用户线 3 连败冷却 10min；订阅线只记推文亲和；`fromSkip` 全跳过不算真失败不烧 attemptCount——`launchEngines:146-151,290`）。
 - **重试**：`DownloadRetryPolicy.nextRetryAt` 指数退避 + `SavedLinkRepository.retryDueDownloads:315`（`DownloadSyncWorker` 15min 周期触发，`background/BackgroundSyncScheduler.kt:31`）；DELETED 永久终态拦截（SavedLinkRepository.kt:185）；取消 `markDownloadCancelled` 不烧额度（SavedLinkRepository.kt:271-277）。
-- **并发**：文件内分段并行 `InternalMediaDownloader` ≥8MB Range 探测 → `Executors.newFixedThreadPool(threads)` 段级 `.p<i>` 断点续传（InternalMediaDownloader.kt:557-688）；任务级 per-tweet `Mutex`（SavedLinkRepository.kt:96,124）；双线隔离 `downloader/DownloadLanes.enterUserDownload`（SavedLinkRepository.kt:225）。
+- **并发**：单文件 HLS 最多 8 路分片，直连 Range 下载最高 6 段（大文件）；每个完整媒体传输持有可取消进程级 semaphore，最多同时 2 个媒体传输。单推文媒体逐项顺序执行、不同推文共享 permit；队列/Worker 本身不是全局并发上限。见 `downloader/DownloadConcurrencyPolicy.kt` / `DownloadTransferGate.kt`。
 - **取消**：`DownloadRepository.cancelDownload:43` → `DownloadCancellation.cancel`（任务级 + 推文级 `session_` 信号）→ `YoutubeDLService.cancelDownload:203`（`destroyProcessById`）→ `DownloadTaskBus.cancel`。
 - **进程死亡恢复**：`SavedLinkRepository.onDownloadRequested` 钩子（AppContainer.kt:92 挂载）→ `background/DownloadQueue.enqueue:32`（唯一名 KEEP）→ `DownloadQueueWorker.doWork:85`（仅 PENDING 续跑，`viaQueue=true` 防自递归，5 次 runAttempt 封顶）。
 
@@ -179,20 +179,20 @@ sequenceDiagram
 - **系统媒体库访问**：`MANAGE_EXTERNAL_STORAGE`（API30+ 所有文件访问）+ `WRITE_EXTERNAL_STORAGE`（≤29，legacy）+ 自定义下载目录 SAF `content://`（`data/preferences/DownloadPathPreferences`）；对外暴露 `provider/DownloadMediaProvider`（signature 权限 `com.ed.Edqiu.permission.READ_DOWNLOAD_MEDIA`，供旧包/本包互读，AndroidManifest.xml:124-129）。
 - **媒体库重建**：`service/DirectoryScanner.scanAndRebuildHistory:33`（文件名正则 `(?<!\d)\d{11,25}(?!\\d)` 提 tweetId + sidecar 回填 publishedAt/作者信息 + dedupeByFilePath + yt-dlp 中间态过滤）。
 
-### 4.6 媒体库查询、作者订阅、收藏、查重、过滤排序 —— **已实现**（「收藏」未实现）
+### 4.6 媒体库查询、作者订阅、收藏、查重、过滤排序 —— **已实现**
 
-- **媒体库查询**：`viewmodel/HistoryViewModel.historyList:25` ← `data/repository/HistoryRepository.allHistory:14` ← `AppDatabase.downloadHistoryDao().getAllHistory()` → `ui/screens/MediaLibraryScreen`（filter ALL/VIDEO/IMAGE、searchQuery 内存过滤、`LibrarySortMode.DOWNLOAD/PUBLISH` 切换持久化于 SharedPreferences `media_library_ui`、`MediaLibraryGrouping` 分组；MediaLibraryScreen.kt:145-346）。
+- **媒体库查询/作品堆叠**：`HistoryViewModel` → Room-backed `MediaLibraryScreen`（视频/图片筛选、搜索、下载/发布时间排序）。帖子级堆叠仅按经验证的 X/Bsky 作品身份合并；未知导入记录保持单项；展开后回到原实体卡片，因此删除可逐项执行。`MediaLibraryGrouping.kt` 与 `MediaLibraryScreen.kt`。
 - **作者订阅**：`service/SubscriptionManager`（AppDatabase.subscriptions；25min 轮询、每轮 3 作者、看门狗 15min 超时；失败原因 lastError/lastErrorAt 显式透出）→ `ui/subscription/SubscriptionViewModel` → 新作品仅 capture 进订阅线（origin=subscription，不自动下载）→ 用户点按 `requestDownload(manual=true)`（SubscriptionViewModel.kt:118）。订阅消息 `SubscriptionMessageEntity` 收纳箱。
-- **收藏**：**全工程无 favorite/收藏实现**（grep `收藏|favorite|Favorite` 零命中）——**未实现**；最接近的能力是 `HiddenHistoryPreferences`（隐藏历史条目）。
+- **收藏**：媒体实体存储 `isFavorite/favoritedAt`；媒体库提供收藏筛选、单条与批量收藏/取消收藏，Room 查询下推过滤（`DownloadHistoryEntity`、`MediaLibraryScreen`、`MediaLibRepository`）。
 - **查重**：① 下载去重 `SavedLinkRepository.requestDownload:193-205`（PENDING 先查 `libraryDao.getByTweetId`，命中回写 DOWNLOADED 跳引擎链）；② pHash 视觉查重 `DownloadHistoryEntity.phash` + `HistoryViewModel.duplicateGroupList:35`（O(n²) 聚组迁入 VM Default 线程）+ `service/PhashService`（未逐行验证算法）。
 - **过滤/排序**：媒体库见上；收件箱 `ListViewModel.sortOrder` + Filter.ALL/…（ListScreen.kt:135,144 rememberSaveable）；作者页 `ui/authors/AuthorsViewModel`（按作者聚合，未逐行验证数据源）。
 
-### 4.7 播放器、播放队列、历史进度、画中画 —— **已实现**（画中画未实现；播放进度不跨会话持久化）
+### 4.7 播放器、播放队列、历史进度、画中画 —— **已实现**
 
 - **播放器**：`viewmodel/PlayerViewModel`（Media3 `ExoPlayer.Builder`，`buildPlayer:107`；`PreloadConfiguration(8_000_000L)` 邻条预载；release/obtain 防 use-after-release；首帧回调 `onRenderedFirstFrame` 防黑屏闪烁）→ `ui/screens/PlayerScreen`（全屏 `requestedOrientation=SENSOR_LANDSCAPE` PlayerScreen.kt:1901）。
 - **播放队列**：`_playerPlaylist` 会话快照（视频/图片分类型会话，PlayerViewModel.kt:63-68）+ `openPlayer(entryFilePath):177`（1.5s 库流超时 → minimalEntity 占位 + 10s 监听修补）。
-- **历史进度**：`syncPlaybackPosition:155` 仅会话内 UI 同步；**无 DB 持久化、无跨会话续播**（grep `resumePosition|lastPosition` 无持久化实现）。
-- **画中画**：**未实现**（grep `PictureInPicture|pip` 零命中）。
+- **历史进度**：`PlaybackProgressRepository` 读写 `playback_progress` 表，播放器恢复上次位置；短视频/接近开头/已完成播放按策略从头开始。
+- **画中画**：设置可开关自动进入 PiP；`PlayerPip` 更新长宽比与 `autoEnterEnabled`，`MainActivity.onPictureInPictureModeChanged` 回传状态，PiP 时隐藏自定义控件。Android 13+ 为最低运行平台。
 - **播放页附属**：图片「保存到相册」MediaStore 两段式（§4.5）；`ui/player/VideoFirstFrameCache`（Lru 首帧缓存）、`GlassPlayerControls/GlassImageViewerBar`。
 
 ### 4.8 WebDAV/云备份、同步冲突、删除传播、恢复 —— **已实现**（无删除传播：删除仅本地，同步不删远端）
@@ -207,24 +207,24 @@ sequenceDiagram
 - **App 更新**：`service/AppUpdateService.checkForUpdate:46`（GitHub Releases latest → gh-proxy.com 镜像兜底 `RELEASES_LATEST_MIRROR_PREFIX:23`；语义化版本比较 `isNewerVersion`；取首个 .apk 资产直链 + 镜像直链 + releaseNotes）→ 安装走 `REQUEST_INSTALL_PACKAGES` + FileProvider。**App 级无自动回滚**（降级安装时 Room `fallbackToDestructiveMigrationOnDowngrade` 重建库，AppDatabase.kt:350 / EdqiuDatabase.kt:222）。
 - **引擎更新**：`service/YtdlpEngineUpdater`（双通道 STABLE/NIGHTLY releases API + gh-proxy 镜像；**先装后验**：新二进制 `--version` 试运行，失败自动回滚 `.prev` + 当日黑名单；回退仓库静态 LKG 清单 `engine/ytdlp-manifest.json`，YtdlpEngineUpdater.kt:26-40）；zipapp 完整性校验（≥1MB + shebang/zip 头 + GitHub 元数据 size 精确一致，:38-39）。每日调度 `background/YtdlpEngineUpdateWorker`（KEEP 策略，EdqiuApplication.kt:114）。
 - **自救热修**：三层真失败 → 每进程一次 `YoutubeDLService.updateYoutubeDL`（DownloaderClient.kt:277-287，16KB 页设备跳过），成功清全部熔断。
-- **云控清单**：`x_api_manifest.json`（仓库 main 分支 raw，`XApiClient.MANIFEST_URL:73`，7 天 TTL `refreshManifest`）——承载 X GraphQL queryId、`fxHosts`（FXTwitter 主机序）、`bskyEndpoint`、`bskyMediaHosts`，校验不过保留原值（XApiClient.kt:28-38）。
+- **云控清单**：`x_api_manifest.json`（仓库 main 分支 raw，`XApiClient.MANIFEST_URL:73`，默认 7 天 queryId TTL，但云控轮询将含服务商预设的 manifest 自动刷新上限收敛为 2 分钟）——承载 X GraphQL queryId、`fxHosts`（FXTwitter 主机序）、`bskyEndpoint`、`bskyMediaHosts`，校验不过保留原值（XApiClient.kt:28-38）。
 
 ### 4.10 Liquid Glass UI、导航、主题、动画、无障碍设置 —— **已实现**（无障碍仅 ReduceMotion 一项）
 
 - **Liquid Glass**：`ui/components/LiquidGlass.kt`（Kyant backdrop 库；`LocalAppBackdrop` 外层 + `LocalStageBackdrop` 舞台层双捕获链架构，防链内递归采样 SIGSEGV，LiquidGlass.kt:36-62）；`GlassSurface/LiquidTabBar/WallpaperLayer/CapsuleFeedback` 等 20+ 玻璃组件；壁纸热更新监听（EdqiuApplication.kt:129）。
 - **导航**：双层结构——内层 `navigation/AppNavigation.kt`（NavHost + `LiquidTabBar` 底栏三 Tab：收件箱/媒体库/我的；Tab 转场动画 :137-145）；外层 `ui/navigation/AppNav.kt`（浮层路由 OVERLAY_DETAIL/SUBSCRIPTION/MEDIA_BACKUP 自绘跟手返回 :84-87）；入口 `SplashActivity` → `MainActivity`（双 Activity 均锁竖屏，AndroidManifest.xml:67-92）。
-- **主题**：`ui/theme/`（ThemeMode SYSTEM/…、blurIntensity/glassTransparency/refractionIntensity/displayScale 四个设置流经 `SettingsRepository` 供入 EdqiuApp，AppNav.kt:91-101；强调色功能 2026-10-21 已移除固定 iOS 绿）。
+- **主题**：`ui/theme/` 提供独立 `ThemeStyle.CLASSIC/COUI` 与 `ThemeMode.SYSTEM/LIGHT/DARK`；COUI palette/shapes 通过 SettingsRepository 持久化，不覆盖字号/玻璃参数。
 - **动画**：`ui/anim/Motion.kt`、`ui/util/ReduceMotion.rememberReduceMotion:17`（系统「减少动画」开启时过渡降级纯淡入淡出）。
-- **无障碍**：仅 ReduceMotion 一项（grep 未见 contentDescription 专项）；displayScale 为显示缩放设置。**部分实现**。
+- **无障碍**：系统“减少动画”会影响转场；本报告未做逐屏 TalkBack/contentDescription 专项验收，状态为**待专项审计**。
 
 ## 5. Room 数据库现状
 
 | 库 | 文件名 | 版本 | exportSchema | Entity | DAO |
 |---|---|---|---|---|---|
-| `data/database/AppDatabase` | `twitter_downloader.db` | **v17** | false（无 schema json） | DownloadHistoryEntity、SubscriptionEntity、SubscriptionMessageEntity | downloadHistoryDao、subscriptionDao、subscriptionMessageDao |
+| `data/database/AppDatabase` | `twitter_downloader.db` | **v18** | false（无 schema json） | DownloadHistoryEntity、SubscriptionEntity、SubscriptionMessageEntity、MediaCollection/Tag/PlaybackProgress 等 | 多媒体域 DAO（含 playbackProgressDao） |
 | `data/db/EdqiuDatabase` | `xinvox.db` | **v12** | true | SavedLink、DeletedLinkHistory | savedLinkDao、deletedLinkHistoryDao |
 
-- **AppDatabase 迁移链**：`MIGRATION_1_2` … `MIGRATION_16_17` 全链注册（AppDatabase.kt:340-345），逐版注释清晰（v4/5 建 download_tasks→v17 DROP 死表；v7 建 subscriptions；v13 建 subscription_messages；v16 订阅复合主键重建；v17 DROP download_tasks）。无 `fallbackToDestructiveMigration`（2026-10 安全整改移除），仅降级允许重建（:350）。
+- **AppDatabase 迁移链**：`MIGRATION_1_2` … `MIGRATION_17_18` 全链注册（`AppDatabase.kt`）。v17→18 加媒体域合集/标签/收藏/回收站/播放进度等表；数据库无破坏性向前迁移，降级才允许重建。
 - **EdqiuDatabase 迁移链**：`MIGRATION_1_2` … `MIGRATION_11_12`（EdqiuDatabase.kt:216-221）；schema json 已导出 `app/schemas/com.ed.edqiu.data.db.EdqiuDatabase/{2..12}.json`（实存验证）。v4 建 backup_ledger→v10 DROP（备份中心退役）。
 - **跨库**：`AppDatabase.getInstance` 与 `EdqiuDatabase.getDatabase` 双单例；`SavedLinkRepository` 同时注入两库 DAO（AppContainer.kt:47-60）；JSON 备份 restore 跨两库（HistoryBackupRepository.kt:64-90，独立事务语义，注释自证）。
 
@@ -235,15 +235,15 @@ sequenceDiagram
 | 1 | URL 输入/剪贴板/分享 Intent/批量导入 | 已实现 | ListScreen.kt:155、ListViewModel.kt:96、CaptureIntentActivity.kt、DownloadIntentContract.kt、BatchTweetUrlExtractor.kt | 四入口全通，统一走 LinkCaptureCoordinator |
 | 2 | 媒体解析与平台识别 | 已实现 | PostUrlParser.kt:37、InternalMediaDownloader.kt:66、BlueskyPostResolver.kt:77、XApiClient.kt | IG 识别但通道未实现（占位失败文案） |
 | 3 | 引擎选择/降级/重试/并发/取消/恢复 | 已实现 | DownloaderClient.kt:129、DownloadEngineHealth、DownloadRetryPolicy、DownloadCancellation、DownloadQueueWorker.kt:85 | 三层链 + 熔断亲和 + fromSkip 语义完整 |
-| 4 | 任务持久化/通知/前台/进程死亡恢复 | 已实现 | DownloadTaskBus、DownloadQueueWorker.kt:63（FGS）、AppDatabase.kt:327（v17 DROP download_tasks） | 任务账本在内存 + saved_links + WorkManager；无独立 Foreground Service |
+| 4 | 任务持久化/通知/前台/进程死亡恢复 | 已实现 | DownloadTaskBus、DownloadQueueWorker（FGS）、AppDatabase v17→18 | 任务账本在内存 + saved_links + WorkManager；无独立 Foreground Service |
 | 5 | 文件命名/落盘/媒体扫描/系统媒体库 | 已实现 | InternalMediaDownloader.kt:183、DownloaderClient.kt:629、DirectoryScanner.kt:33、PlayerScreen.kt:1856 | 下载路径不触发系统媒体扫描（私有目录）；「保存到相册」才有 MediaStore/scanFile |
-| 6 | 媒体库查询/订阅/收藏/查重/过滤排序 | 已实现（收藏未实现） | HistoryViewModel.kt:25、SubscriptionManager.kt、MediaLibraryScreen.kt:145-346、SavedLinkRepository.kt:193 | favorite/收藏 grep 零命中；pHash 查重 + 下载去重双通道 |
-| 7 | 播放器/队列/历史进度/画中画 | 已实现（PiP 未实现；进度不持久化） | PlayerViewModel.kt:107,177、PlayerScreen.kt:1901 | Media3 ExoPlayer；无 enterPictureInPictureMode；无跨会话续播 |
+| 6 | 媒体库查询/订阅/收藏/查重/堆叠预览/逐项删除 | 已实现 | MediaLibraryScreen.kt、MediaLibraryGrouping.kt、HistoryViewModel.kt、SubscriptionManager.kt、MediaLibRepository.kt | 帖子身份严格分组；每个原始媒体仍独立操作；SHA-256/pHash 与下载去重 |
+| 7 | 播放器/队列/跨会话进度/画中画 | 已实现 | PlayerViewModel.kt、PlaybackProgressRepository.kt、PlayerPip.kt、MainActivity.kt | Room 持久化播放位置；PiP 自动进入受设置控制 |
 | 8 | WebDAV/云备份/冲突/删除传播/恢复 | 已实现（无删除传播） | WebDavSyncService.kt:79-97、WebDavEngine、WebDavAutoBackupScheduler.kt、HistoryBackupRepository.kt:58 | 冲突改名保留；本地永不覆盖；删除仅本地回收站 30 天 |
 | 9 | 引擎/应用更新/清单验证/回滚 | 已实现 | AppUpdateService.kt:46、YtdlpEngineUpdater.kt:26-40、YtdlpEngineUpdateWorker、x_api_manifest.json | 引擎 LKG 回滚完整；App 无自动回滚（降级重建库） |
-| 10 | Liquid Glass UI/导航/主题/动画/无障碍 | 已实现（无障碍部分） | LiquidGlass.kt:36-62、AppNavigation.kt、AppNav.kt:84-101、ReduceMotion.kt:17 | 无障碍仅系统减少动画检测 |
+| 10 | Liquid Glass UI/导航/经典/COUI 主题/动画/无障碍 | 已实现（无障碍部分） | LiquidGlass.kt、AppNavigation.kt、AppNav.kt、ui/theme/Theme.kt、ReduceMotion.kt | CLASSIC/COUI 与深浅色分离持久化；无障碍专项仍需后续审计 |
 
-计数：**已实现 10 项**（其中 4/6/7/8/10 带括号内的局部缺口：IG 通道、收藏、PiP、进度持久化、删除传播、无障碍深度）。
+计数：**已实现 10 项**（局部缺口：Instagram 下载通道、WebDAV 删除传播、无障碍深度；加密媒体同步仍需真机/多设备验收）。
 
 ## 7. 架构风险观察
 

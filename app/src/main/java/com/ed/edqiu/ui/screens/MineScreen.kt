@@ -159,7 +159,7 @@ fun MineScreen(mineNav: MineNav) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(150.dp),
+                .height(136.dp),
             contentAlignment = Alignment.Center,
         ) {
             // primary 径向光晕：身份区的色彩来源，边缘透明融进壁纸（默认圆心=区域中心）
@@ -179,7 +179,7 @@ fun MineScreen(mineNav: MineNav) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 玻璃环头像：自定义图片优先，否则回退品牌暖渐变+首字；点击弹头像设置
@@ -187,7 +187,7 @@ fun MineScreen(mineNav: MineNav) {
                     tier = GlassTier.L2,
                     shape = CircleShape,
                     modifier = Modifier
-                        .size(76.dp)
+                        .size(70.dp)
                         .pressableNoRipple { showAvatarDialog = true }
                 ) {
                     Box(
@@ -226,7 +226,7 @@ fun MineScreen(mineNav: MineNav) {
                         }
                     }
                 }
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(12.dp))
                 // 名字 / @ID / 版本行：整列可点 → 编辑昵称与 ID
                 Column(
                     modifier = Modifier
@@ -365,15 +365,15 @@ fun MineScreen(mineNav: MineNav) {
             )
         }
 
-        // ===== 主体：统计卡 + 六领域卡菜单（2026-10-24 常规流式布局，
+        // ===== 主体：统计卡 + 三领域卡菜单（2026-10-24 常规流式布局，
         // 移除旧 -24dp 上叠 hack——头部不再是不透明横幅，无需压边衔接）=====
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             StatsCard(stats)
 
@@ -381,46 +381,46 @@ fun MineScreen(mineNav: MineNav) {
             ExpandableMenuSection(
                 icon = Icons.Default.VideoLibrary,
                 title = "作品库",
-                subtitle = "浏览与管理已下载的内容",
+                subtitle = "已下载媒体、订阅与历史管理",
                 isExpanded = expandedSection == SubMenu.LIBRARY,
                 onToggle = { expandedSection = toggle(expandedSection, SubMenu.LIBRARY) }
             ) {
-                SubMenuItemRow(Icons.Default.Download, "下载中心", "正在下载与已完成的作品", mineNav.openDownloadCenter)
+                SubMenuItemRow(Icons.Default.Download, "下载中心", "查看下载任务与已保存作品", mineNav.openDownloadCenter)
                 SubMenuDivider()
                 // 2026-10-24：30 天保留期清理已实装（启动时清过期归档），文案恢复承诺
                 SubMenuItemRow(Icons.Default.Delete, "回收站", "已删除项目保留 30 天，可随时恢复", mineNav.openTrash)
                 SubMenuDivider()
-                SubMenuItemRow(Icons.Default.Person, "作者中心", "按作者归档浏览与订阅", mineNav.openAuthors)
+                SubMenuItemRow(Icons.Default.Person, "作者中心", "按作者浏览内容并管理订阅", mineNav.openAuthors)
                 SubMenuDivider()
-                SubMenuItemRow(Icons.Default.NotificationsActive, "作品订阅", "订阅作者主页，新作品自动入库，点按下载") { mineNav.openSubscription() }
+                SubMenuItemRow(Icons.Default.NotificationsActive, "作品订阅", "关注作者主页，新作品入库后可点按下载") { mineNav.openSubscription() }
             }
             ExpandableMenuSection(
                 icon = Icons.Default.Public,
                 title = "网络与同步",
-                subtitle = "连接方式与云端备份",
+                subtitle = "网络访问、WebDAV 与云端备份",
                 isExpanded = expandedSection == SubMenu.NETWORK,
                 onToggle = { expandedSection = toggle(expandedSection, SubMenu.NETWORK) }
             ) {
-                SubMenuItemRow(Icons.Default.Lock, "网络连接", "代理 / Cookie / 受限内容解析") { mineNav.openEdqiuSection(XSection.NETWORK) }
+                SubMenuItemRow(Icons.Default.Lock, "网络连接", "管理代理与 Cookie，改善受限内容访问") { mineNav.openEdqiuSection(XSection.NETWORK) }
                 SubMenuDivider()
-                SubMenuItemRow(Icons.Default.Sync, "网盘同步", "WebDAV 直连私有云盘，双向同步备份") { mineNav.openEdqiuSection(XSection.WEBDAV) }
+                SubMenuItemRow(Icons.Default.Sync, "网盘同步", "连接 WebDAV 私有云盘，双向同步备份") { mineNav.openEdqiuSection(XSection.WEBDAV) }
             }
             ExpandableMenuSection(
                 icon = Icons.Default.Settings,
                 title = "设置",
-                subtitle = "外观、存储、更新与关于",
+                subtitle = "浏览模式、主题与应用维护",
                 isExpanded = expandedSection == SubMenu.SETTINGS,
                 onToggle = { expandedSection = toggle(expandedSection, SubMenu.SETTINGS) }
             ) {
-                SubMenuItemRow(Icons.Default.AutoAwesome, "外观质感", "主题颜色 / 玻璃与底栏 / 显示 / 触感") { mineNav.openEdqiuSection(XSection.APPEARANCE) }
+                SubMenuItemRow(Icons.Default.AutoAwesome, "外观与浏览", "浏览模式、主题配色、玻璃/底栏、显示与触感") { mineNav.openEdqiuSection(XSection.APPEARANCE) }
                 SubMenuDivider()
-                SubMenuItemRow(Icons.Default.SmartDisplay, "播放体验", "双播放器 / 滑动手势 / 退场定位") { mineNav.openEdqiuSection(XSection.PLAYBACK) }
+                SubMenuItemRow(Icons.Default.SmartDisplay, "播放体验", "双播放器、手势控制、播放记忆与恢复定位") { mineNav.openEdqiuSection(XSection.PLAYBACK) }
                 SubMenuDivider()
-                SubMenuItemRow(Icons.Default.Save, "存储与备份", "下载存储 · 监控目录 · 数据备份 · 导入导出") { mineNav.openEdqiuSection(XSection.STORAGE) }
+                SubMenuItemRow(Icons.Default.Save, "存储与备份", "下载存储、监控目录、数据备份与导入导出") { mineNav.openEdqiuSection(XSection.STORAGE) }
                 SubMenuDivider()
-                SubMenuItemRow(Icons.Default.Settings, "更新与工具", "版本更新、日志与调试工具") { mineNav.openEdqiuSection(XSection.UPDATE) }
+                SubMenuItemRow(Icons.Default.Settings, "更新与工具", "检查版本更新、查看日志与诊断") { mineNav.openEdqiuSection(XSection.UPDATE) }
                 SubMenuDivider()
-                SubMenuItemRow(Icons.Default.Info, "关于软件", "使用指南、常见问题 · v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})") { mineNav.openEdqiuSection(XSection.ABOUT) }
+                SubMenuItemRow(Icons.Default.Info, "关于软件", "版本与使用指南 · v${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}") { mineNav.openEdqiuSection(XSection.ABOUT) }
             }
 
             // 悬浮 Tab 栏净空
@@ -557,7 +557,7 @@ private fun ExpandableMenuSection(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 16.sp,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -619,7 +619,7 @@ private fun SubMenuItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .pressableNoRipple { onClick() }
-            .padding(vertical = 8.dp)
+            .padding(vertical = 10.dp)
     ) {
         Box(
             modifier = Modifier
@@ -640,13 +640,13 @@ private fun SubMenuItemRow(
                 .padding(start = 10.dp)
                 .weight(1f)
         ) {
-            Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
             Text(
                 subtitle,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 14.sp,
-                maxLines = 1,
+                lineHeight = 15.sp,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }

@@ -1,10 +1,10 @@
 # 发版流程（GitHub Release）
 
 本仓库（`Sdhop-let/Edqiu-Downloader`）的发版**全部在 GitHub 侧自动完成**：
-推一个 `v*` tag → GitHub Actions 构建 APK → 创建 Release 并上传资产。
+推送 `v*` 或 `E*` tag → GitHub Actions 构建 APK → 创建 Release 并上传资产。
 
 - 工作流：[`.github/workflows/release.yml`](../.github/workflows/release.yml)
-- 资产名：`Edqiu-v<版本号>.apk`（约 71 MB，低于 GitHub 普通文件 100 MB 限制，无需 Git LFS）
+- 资产名：`Edqiu-<tag>.apk`（E-0.1.5 约 62 MB；体积随版本变化，远低于 GitHub 普通文件 100 MB 限制，无需 Git LFS）
 - **本地不需要 `gh release create`**，也不需要能访问 `api.github.com`——只需能 `git push`。
 
 > ⚠️ 历史方案已废弃（脚本已移入 [`archive/scripts/`](archive/scripts/)）：
@@ -20,12 +20,7 @@ CI 的 Debug 单测 APK 与 instrumented-test APK 使用**独立测试 keystore*
 
 ## 发版步骤
 
-1. **更新版本号**（`app/build.gradle.kts`，`versionCode` 每版 +1）：
-
-   ```kotlin
-   versionCode = 103
-   versionName = "E-0.1.3"
-   ```
+1. **更新版本号**：在 `app/build.gradle.kts` 中将 `versionCode` 在上个正式版本基础上递增，并设置与新发布版本一致的 `versionName`。不要复用旧版本号示例；当前仓库基线为 E-0.1.5（versionCode 105）。
    例外：**补丁 tag**（如 `E0.1.2fix`，workflow 自 2026-11-21 起同时接受 `v*` 与 `E*`）——
    用于把 tag 后追加的修复/功能在**不 bump 版本**的前提下重出同一 versionCode 的安装包
    （与前一 tag 包覆盖安装兼容；注意：应用内更新检查对补丁 tag 不弹提示，需手动下载）。
@@ -52,15 +47,15 @@ CI 的 Debug 单测 APK 与 instrumented-test APK 使用**独立测试 keystore*
 
    ```bash
    git add -A
-   git commit -m "v1.8.0：<本版摘要>"
-   git tag v1.8.0
+   git commit -m "release: <版本号与摘要>"
+   git tag <本次 tag>
    ```
 
 6. **推送**（tag 是触发器，必须单独推）：
 
    ```bash
    git push origin main
-   git push origin v1.8.0
+   git push origin <本次 tag>
    ```
 
    > 本机若直连 github.com 超时，可临时挂代理（不改全局配置）：
@@ -74,4 +69,4 @@ CI 的 Debug 单测 APK 与 instrumented-test APK 使用**独立测试 keystore*
 - [ ] `app/build.gradle.kts` 的 `versionName` = 本次 tag（去掉 `v` 前缀）
 - [ ] `docs/RELEASE_NOTES-<版本>.md` 已就位，且版本号在 `docs/` 中最大
 - [ ] `README.md` 版本行、`docs/CHANGELOG.md` 已同步
-- [ ] 本地 `assembleDebug` / `assembleRelease` 至少跑通一个
+- [ ] 本地 `assembleDebug` / `assembleRelease` 至少跑通一个；若在 x86_64 模拟器跑仪器测试，使用 `-PemulatorAbi=x86_64`（测试门禁详见 `RELEASE_CHECKLIST.md`）

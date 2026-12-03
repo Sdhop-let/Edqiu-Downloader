@@ -10,6 +10,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +36,7 @@ import kotlinx.coroutines.launch
  * 仅提供「立即更新」（GitHub Release → 镜像源优先下载 → 签名/版本自校验 → 安装意图）
  * 与「重试」；无绕过路径——这是"强制"的语义本体。
  *
- * 触发链：XApiClient 拉取 manifest / cloud_config.json（7 天 TTL / 无公告缓存 1h）落盘 →
+ * 触发链：启动/前台周期检查或设置页主动刷新后，XApiClient 拉取并落盘 →
  * 本组件读 [XApiClient.forceUpdateGate] 判定。2026-11-29 起 cloud_config.json 权威
  * （作者可云控 enabled=false 关闭强更），旧清单 minVersionCode 为回退值；
  * title/message 云端自定义，空白回落内置文案。
@@ -44,8 +45,10 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun UpdateGate() {
+    // CloudConfig 落盘后 revision 改变：本会话立即重读，避免旧 remember 快照等到重启。
+    val cloudRevision by XApiClient.cloudControlRevision.collectAsState(initial = 0L)
     // 无 init 安全读取（首装未拉过清单/云控 → 0 = 不拦截，走正常首启流程）
-    val gate = remember { XApiClient.forceUpdateGate() }
+    val gate = remember(cloudRevision) { XApiClient.forceUpdateGate() }
     if (!CloudGateSupport.shouldForceUpdate(gate.minVersionCode, BuildConfig.VERSION_CODE)) return
 
     val context = LocalContext.current
