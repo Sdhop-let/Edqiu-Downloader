@@ -1,10 +1,10 @@
 # 更新日志
 
-Edqiu 的发布历史，倒序排列（最新在上）。当前主线目标版本为 E-0.5.1/versionCode 106，上一正式 Release 为 E-0.1.5/versionCode 105；候选需正式签名 Release workflow 成功后才可供用户安装。
+Edqiu 的发布历史，倒序排列（最新在上）。当前正式 Release 为 E-0.5.1/versionCode 106；上一正式 Release 为 E-0.1.5/versionCode 105。
 
-> **当前源码候选**：E-0.5.1（versionCode 106）；上一正式发布为 E-0.1.5（versionCode 105）。E-0.5.1 尚需正式签名 Release workflow 成功后，才可供用户安装。
+> **当前正式版本**：E-0.5.1（versionCode 106），已发布至 GitHub Releases；上一正式发布为 E-0.1.5（versionCode 105）。
 
-## E-0.5.1 · 2026-12-04（候选，等待 GitHub Release 成功）
+## E-0.5.1 · 2026-12-04（已发布）
 
 **云控 flags 消费与快速刷新 + 下载并发/媒体库/隐私/COUI/WebDAV 体验更新**（versionCode 106）
 
@@ -15,7 +15,7 @@ Edqiu 的发布历史，倒序排列（最新在上）。当前主线目标版�
 - WebDAV 云端模板可在已打开设置页热刷新；保留已保存凭证和用户编辑值，并提示 HTTP 凭证明文风险。
 - 回归验证：46 个测试套件/378 项通过，Debug 构建与 ELF 对齐扫描通过；尚未真机/实网端到端验收。
 
-候选说明见 [RELEASE_NOTES-E-0.5.1.md](RELEASE_NOTES-E-0.5.1.md)。候选版本在正式签名 Release workflow 成功前不可供用户安装。
+完整说明见 [RELEASE_NOTES-E-0.5.1.md](RELEASE_NOTES-E-0.5.1.md) 与 [GitHub Release](https://github.com/Sdhop-let/Edqiu-Downloader/releases/tag/vE-0.5.1)。
 
 - 上一正式版本：E-0.1.5（versionCode 105，2026-12-04）。
 - 本文件下方列出已发布版本；旧版原始说明存放在 [`archive/`](archive/)。应用内「检查更新」仅读已发布 Release 说明。
@@ -24,7 +24,7 @@ Edqiu 的发布历史，倒序排列（最新在上）。当前主线目标版�
 
 | 版本 | 日期 | 主题 |
 |---|---|---|
-| E-0.5.1（候选，未发布） | 2026-12-04 | 计划：首个具体 flags 消费者 + 云控短 TTL/手动刷新 + 下载/媒体库/隐私/COUI/WebDAV 优化 |
+| [E-0.5.1](https://github.com/Sdhop-let/Edqiu-Downloader/releases/tag/vE-0.5.1) | 2026-12-04 | 首个具体 flags 消费者 + 云控短 TTL/手动刷新 + 下载/媒体库/隐私/COUI/WebDAV 优化 |
 | [E-0.1.5](#e015--2026-12-04) | 2026-12-04 | WebDAV 服务商完全云控 + 可选端到端加密媒体同步 + 下载完整性与混合媒体修复 + 玻璃内容层级优化 |
 | [E-0.1.4](#e014--2026-11-29) | 2026-11-29 | 云控策略面板 `cloud_config.json`（强更开关/门槛/文案 + flags 自定义开关）+ 云控触达修复（gh-proxy 镜像回退，无代理用户可达）+ 强更文案动态化 |
 | [E-0.1.3](#e013--2026-11-29) | 2026-11-29 | 任务书阶段 0-8 全量升级（媒体域 v18 收藏/合集/标签/查重/回收站 · 统一下载编排+诊断中心 · 播放器队列/进度/手势/PiP · AES-256-GCM 加密备份 · R8 体积 -48%）+ 云控 bearer 加密下发 + minVersionCode 强制更新 |

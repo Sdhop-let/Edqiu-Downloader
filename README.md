@@ -12,7 +12,7 @@ Android 原生（Jetpack Compose）。无广告、无账号、无埋点——数
 
 > **E-0.5.1**（versionCode 106，2026-12-04）· Android 13+（API 33）· arm64-v8a · APK 大小以 Release 资产为准
 > 曾用名：XInvox / EsQp / TwitterDownloader（已合并为 Edqiu）；现用正式签名（v1.9.11 起更换），升级路径见[下表](#安装)
-> 项目沿用 E-0.x 版本纪元；E-0.5.1（versionCode 106）目前是待发布候选版本，并非已上线的 APK。正式签名 Release 完成并安装更新后，客户端才会消费 `showDownloadDiagnostics` 云控开关。
+> 项目沿用 E-0.x 版本纪元；E-0.5.1（versionCode 106）已由 GitHub Release workflow 发布。安装该版本或更高版本后，客户端才会消费 `showDownloadDiagnostics` 云控开关。
 
 ---
 

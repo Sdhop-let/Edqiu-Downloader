@@ -2,7 +2,7 @@
 
 **版本**：E-0.5.1（versionCode 106）｜**日期**：2026-12-04｜**升级基线**：E-0.1.5 / versionCode 105
 
-> 正式签名 APK 由 GitHub Release workflow 构建；本地 Debug 验证通过，但未做真机/实网多设备验收。
+> 正式签名 APK 已由 GitHub Release workflow 构建并发布；本地 Debug/Release 验证通过，但未做真机/实网多设备验收。
 
 > 本版把下载诊断的云控开关做成真实功能消费者，并收敛下载并发、整理同一作品的混合媒体预览、修复隐私长按冲突、增加可选 COUI 风格。Android 最低版本仍为 API 33；数据库维持 AppDatabase v18。
 
