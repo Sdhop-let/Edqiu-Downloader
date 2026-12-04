@@ -59,7 +59,7 @@
 
 ## 3. 作者云控通知通道
 
-E-0.5.2 候选源码含 FCM topic `author-cloud-control-v1` 与 GitHub Actions OIDC 工作流。仓库 Firebase/GCP Variables 已登记；工作流本次随代码提交启用，首次运行会实际检验 Google Cloud OIDC trust 与 FCM API 发送权限。即使 Action 成功，Android GMS 设备的 topic 订阅/通知投递也需实机验收。配置与排障见 [CLOUD_CONTROL_PUSH.md](CLOUD_CONTROL_PUSH.md)。
+E-0.5.2 候选源码含 FCM topic `author-cloud-control-v1` 与 GitHub Actions OIDC 工作流；但真实 Firebase/GCP Variables 尚未配置，当前实时通知发送 job 会跳过/Release 会 fail-fast，现有已安装客户端仍走轮询。项目管理员需先完成 [CLOUD_CONTROL_PUSH.md](CLOUD_CONTROL_PUSH.md) 中的 Firebase/OIDC 设置；即便后续 Action 成功，Android GMS 设备的 topic 订阅/通知投递仍需实机验收。
 
 ## 4. 强制更新操作手册（作者视角）
 

@@ -25,7 +25,12 @@ concurrency:
 
 jobs:
   notify:
-    if: (github.repository == 'Sdhop-let/Edqiu-Downloader') && (github.ref == 'refs/heads/main') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: >-
+      github.repository == 'Sdhop-let/Edqiu-Downloader' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.FIREBASE_PROJECT_ID != '' && vars.FIREBASE_PUSH_PROJECT_ID != '' &&
+      vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_FCM_SERVICE_ACCOUNT != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

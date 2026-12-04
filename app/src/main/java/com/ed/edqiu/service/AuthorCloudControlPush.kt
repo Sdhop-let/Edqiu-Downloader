@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /** FCM carries only this allow-listed invalidation event, never remote configuration values. */
-internal data class CloudControlPushEvent(val revision: String)
+internal data class CloudControlPushEvent(val revision: String?)
 
 internal object CloudControlPushPolicy {
     const val EVENT_TYPE = "author_cloud_control_invalidated"
@@ -103,7 +103,7 @@ object AuthorCloudControlPush {
     internal fun handleInvalidation(context: Context, event: CloudControlPushEvent) {
         val appContext = context.applicationContext
         ensureNotificationChannel(appContext)
-        showNotification(appContext, "收到云控更新，正在拉取最新配置（${event.revision.take(8)}）")
+        showNotification(appContext, "收到云控更新，正在拉取最新配置${event.revision?.take(8)?.let { "（$it）" }.orEmpty()}")
         val request = OneTimeWorkRequestBuilder<CloudControlRefreshWorker>()
             .setInputData(workDataOf(CloudControlRefreshWorker.KEY_REVISION to event.revision))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -176,7 +176,7 @@ class AuthorCloudControlMessagingService : FirebaseMessagingService() {
 
     override fun onDeletedMessages() {
         // FCM may coalesce/drop pending hints; refresh the current authoritative config, not a stale payload.
-        AuthorCloudControlPush.handleInvalidation(applicationContext, CloudControlPushEvent("unknown000"))
+        AuthorCloudControlPush.handleInvalidation(applicationContext, CloudControlPushEvent(null))
     }
 }
 

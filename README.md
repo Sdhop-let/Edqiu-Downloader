@@ -12,7 +12,7 @@ Android 原生（Jetpack Compose）。无广告、无账号、无埋点——数
 
 > **E-0.5.2 候选**（versionCode 107，2026-12-04）· Android 13+（API 33）· arm64-v8a；通过 FCM / Release 验收后发布
 > 曾用名：XInvox / EsQp / TwitterDownloader（已合并为 Edqiu）；现用正式签名（v1.9.11 起更换），升级路径见[下表](#安装)
-> 本仓库已配置作者云控 FCM topic 推送工作流与 Firebase/GCP GitHub Variables；E-0.5.2 起客户端收到 data-only 失效信号后重拉 GitHub 权威配置。推送仍为尽力送达，不替代轮询；首次 Actions / 真机验收以 workflow 结果为准。
+> 仓库已提交作者云控 FCM topic 客户端与 GitHub OIDC 推送工作流；但真实 Firebase/GCP 项目值尚未配置，E-0.5.2 仍是候选包且实时推送暂未启用。配置和验收步骤见 [CLOUD_CONTROL_PUSH.md](docs/CLOUD_CONTROL_PUSH.md)；旧客户端继续轮询。
 
 ---
 

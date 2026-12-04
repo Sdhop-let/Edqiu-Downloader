@@ -12,22 +12,22 @@ E-0.5.2 候选版新增 Firebase Cloud Messaging topic 通知接收端。收到�
 
 FCM 提供低延迟 best-effort delivery，不是绝对的实时/必达保证：设备离线、省电限制、厂商后台限制或强行停止可能延迟消息。没有 Google Play services 的设备无法依赖 FCM，仍会使用拉取兜底。
 
-## 项目连接配置与状态（仓库 Variables 已登记；首次 OIDC/FCM 验收待工作流运行）
+## 项目连接配置与状态（真实 Firebase/GCP 值尚待项目所有者配置）
 
 ### Firebase Android 客户端
 
-1. Firebase 项目中需有 Android app，package/application ID 必须是 **`com.ed.Edqiu`**；本仓库的 Firebase client IDs 已放在 GitHub Variables，但需用首次 Release 构建和 Android 设备测试确认与 Firebase Console 项目匹配。
+1. Firebase 项目中需有 Android app，package/application ID 必须是 **`com.ed.Edqiu`**。本仓库尚无已核实的真实 Firebase project 配置；需要项目所有者从 Firebase Console 注册应用并把公开 client IDs 配到下列 GitHub Variables。
 2. 启用 Cloud Messaging；不需要用 Admin 服务帐号密钥编译客户端。
-3. 本仓库已登记下列**客户端公开配置**为 Actions Variables（不是 Secrets）；不要把其值写入代码/报告：
+3. 配置以下**客户端公开值**为 GitHub Actions Variables（不是 Secrets）；这些键当前尚未设置真实值，因此需要项目所有者提供 Firebase Console 对应项目数据：
    - `FIREBASE_API_KEY`
    - `FIREBASE_APP_ID`
    - `FIREBASE_PROJECT_ID`
    - `FIREBASE_SENDER_ID`
-4. Release workflow 会把这些公开客户端 ID 注入 BuildConfig。缺失时本地/debug 构建仍走现有轮询；正式 Release workflow 会 fail-fast，避免发布一个没有 FCM 客户端配置的版本。Firebase API key 是客户端标识，不得与服务帐号发送凭据混用。
+4. Release workflow 会把有效客户端 IDs 注入 BuildConfig。缺失时本地/debug 构建仍走轮询；正式 Release workflow 会 fail-fast，避免发出没有 FCM client config 的 APK。Firebase API key 虽是客户端标识，仍应与私有服务帐号发送凭据分离。
 
 ### GitHub Actions → Google Cloud OIDC（无长期 JSON key）
 
-在 GitHub Actions 的 repository Variables 中已经配置了下列标识（值不会写入仓库）；`.github/workflows/cloud-control-push.yml` 会用它们请求 OIDC 并发送 FCM。首次 workflow run 会验证外部 Workload Identity Provider 与 IAM trust 是否正确。若该任务报 OIDC/IAM 错误，项目管理员须在 Google Cloud Workload Identity Federation 中信任 repository `Sdhop-let/Edqiu-Downloader`、ref `refs/heads/main`，并授予专用服务帐号最低 FCM send 权限；不要使用 Owner/Editor，也不要创建长期服务帐号 JSON key。Variables 名称如下：
+FCM 的 GitHub Actions Variables 目前**尚未配置真实 Firebase/GCP 项目值**；请由项目所有者从 Firebase Console 与 Google Cloud Workload Identity Federation 获取后填入 GitHub Settings。未配置时实时 push job 会被跳过、Release workflow 会 fail-fast；当前服务仍使用原有 HTTP 轮询。配置后首次 workflow run 会验证 IAM trust。只允许 repository `Sdhop-let/Edqiu-Downloader` 的 `refs/heads/main`，并给专用服务帐号最低 FCM send 权限；不要使用 Owner/Editor 或长期 JSON key。变量名称如下：
 
 - `FIREBASE_PUSH_PROJECT_ID`：目标 Firebase / Google Cloud 项目 ID。
 - `GCP_WORKLOAD_IDENTITY_PROVIDER`：完整 `projects/.../locations/global/workloadIdentityPools/.../providers/...`。
@@ -35,7 +35,7 @@ FCM 提供低延迟 best-effort delivery，不是绝对的实时/必达保证：
 
 工作流只给 job 授予 `id-token: write`；`google-github-actions/auth@v2` 通过 OIDC 换取短时 access token，再用系统 `curl` 向 `https://fcm.googleapis.com/v1/projects/$PROJECT_ID/messages:send` POST data-only event。无需安装 gcloud、Firebase admin JSON 私钥、FCM server key、设备 token 数据库或通用 webhook secret。此变量的实际值与 Google Cloud IAM trust 要到首次 `Author cloud-control push` Action 成功才算验证。
 
-> 仓库 Variables 名称已设置；如果首次 `Author cloud-control push` workflow 未以成功结束，表示 Google Cloud 的 OIDC Provider/IAM 绑定、FCM API 启用或 Firebase Console 的 Android app 注册仍需项目管理员核实。此时通知通道尚未端到端有效；轮询和手动刷新仍保留。服务帐号 key 不得放入 GitHub 或 Android app。
+> 当前仓库未配置真实 Firebase/GCP 项目值，因此 FCM 尚未实际启用；作者项目管理员需按上节创建/指定 Firebase Android app、建立 GitHub OIDC trust 与 IAM 权限，并将变量填入 GitHub Settings。配置前发布工作流会 fail-fast；已安装旧版本继续使用轮询。服务帐号私钥不得放入 GitHub Variables 或 Android APK。
 
 ## Android 实现
 
