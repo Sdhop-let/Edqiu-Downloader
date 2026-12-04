@@ -1,8 +1,26 @@
 # 更新日志
 
-Edqiu 的发布历史，倒序排列（最新在上）。当前正式 Release 为 E-0.5.1/versionCode 106；上一正式 Release 为 E-0.1.5/versionCode 105。
+Edqiu 的发布历史，倒序排列（最新在上）。当前正式 Release 为 E-0.5.1/versionCode 106；E-0.5.2/versionCode 107 为 FCM 作者通知候选版。
 
-> **当前正式版本**：E-0.5.1（versionCode 106），已发布至 GitHub Releases；上一正式发布为 E-0.1.5（versionCode 105）。
+> **当前正式版本**：E-0.5.1（versionCode 106），已发布到 GitHub Releases。**候选版本** E-0.5.2 需通过 FCM/OIDC 及设备投递验收后才可正式打 tag。
+
+## E-0.5.2 · 2026-12-04（候选，待验收）
+
+**作者云控 FCM 实时失效通知客户端 + OIDC 推送工作流**（versionCode 107；正式 Release 待端到端验收）
+
+- GitHub Actions 用 OIDC 调用 FCM topic 发送 data-only revision；新客户端收到后重新从 GitHub 拉取并校验 cloud JSON。
+- FCM 为尽力送达；保留启动/回前台及前台 2 分钟轮询兜底。云端 Actions/WIF 和实际设备投递仍待首次验收。
+- 候选说明见 [RELEASE_NOTES-E-0.5.2.md](RELEASE_NOTES-E-0.5.2.md)。
+
+## E-0.5.2 · 2026-12-04（候选，等待云端 OIDC/FCM 与设备验收）
+
+**作者云控 FCM 实时失效通知**（versionCode 107，Release tag 尚未发布）
+
+- main 云控 JSON 变更会由 GitHub Actions 经 OIDC → FCM topic 广播仅含 commit revision 的失效通知；Android 收到后重拉并校验原始 GitHub 配置。
+- FCM 为 best-effort，保留启动/回前台检查、前台短轮询及手动刷新。Cloud IAM/OIDC Actions run 与 Android GMS 真机通知仍待首轮验收。
+- Android 通知显示受用户通知权限控制；权限关闭不会阻止配置刷新。
+
+候选详述见 [RELEASE_NOTES-E-0.5.2.md](RELEASE_NOTES-E-0.5.2.md)；部署与验收说明见 [CLOUD_CONTROL_PUSH.md](CLOUD_CONTROL_PUSH.md)。
 
 ## E-0.5.1 · 2026-12-04（已发布）
 
@@ -24,6 +42,8 @@ Edqiu 的发布历史，倒序排列（最新在上）。当前正式 Release �
 
 | 版本 | 日期 | 主题 |
 |---|---|---|
+| E-0.5.2（候选） | 2026-12-04 | GitHub OIDC → FCM 作者云控实时失效通知客户端；GHA/设备验收中 |
+| E-0.5.2（候选，未发布） | 2026-12-04 | GitHub OIDC→FCM 作者云控失效通知客户端（验收中） |
 | [E-0.5.1](https://github.com/Sdhop-let/Edqiu-Downloader/releases/tag/vE-0.5.1) | 2026-12-04 | 首个具体 flags 消费者 + 云控短 TTL/手动刷新 + 下载/媒体库/隐私/COUI/WebDAV 优化 |
 | [E-0.1.5](#e015--2026-12-04) | 2026-12-04 | WebDAV 服务商完全云控 + 可选端到端加密媒体同步 + 下载完整性与混合媒体修复 + 玻璃内容层级优化 |
 | [E-0.1.4](#e014--2026-11-29) | 2026-11-29 | 云控策略面板 `cloud_config.json`（强更开关/门槛/文案 + flags 自定义开关）+ 云控触达修复（gh-proxy 镜像回退，无代理用户可达）+ 强更文案动态化 |

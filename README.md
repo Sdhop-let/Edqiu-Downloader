@@ -10,22 +10,22 @@ Android 原生（Jetpack Compose）。无广告、无账号、无埋点——数
 [![Release](https://img.shields.io/badge/发版-推送_tag_自动构建-2EA043)](.github/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-F0B429)](LICENSE)
 
-> **E-0.5.1**（versionCode 106，2026-12-04）· Android 13+（API 33）· arm64-v8a · APK 大小以 Release 资产为准
+> **E-0.5.2 候选**（versionCode 107，2026-12-04）· Android 13+（API 33）· arm64-v8a；通过 FCM / Release 验收后发布
 > 曾用名：XInvox / EsQp / TwitterDownloader（已合并为 Edqiu）；现用正式签名（v1.9.11 起更换），升级路径见[下表](#安装)
-> 项目沿用 E-0.x 版本纪元；E-0.5.1（versionCode 106）已由 GitHub Release workflow 发布。安装该版本或更高版本后，客户端才会消费 `showDownloadDiagnostics` 云控开关。
+> 本仓库已配置作者云控 FCM topic 推送工作流与 Firebase/GCP GitHub Variables；E-0.5.2 起客户端收到 data-only 失效信号后重拉 GitHub 权威配置。推送仍为尽力送达，不替代轮询；首次 Actions / 真机验收以 workflow 结果为准。
 
 ---
 
-## E-0.5.1 亮点
+## E-0.5.2 亮点
 
 - **云控 flags 真正接入功能**——`showDownloadDiagnostics` 控制下载诊断入口，默认显示；云端设为 `false` 可远程隐藏。未注册的 flags 不会自动生效。
-- **云控更新可快速应用**——产品策略和 WebDAV 服务商清单采用短 TTL；启动/回到前台检查、前台最多每 2 分钟轮询，并可在设置中绕过 TTL 立即刷新。
+- **作者云控通知由轮询升级为实时推送**——GitHub Actions 通过 OIDC/FCM topic 向 Android 发送配置失效信号；客户端收到后即时重拉并校验 GitHub 权威配置。推送为 best-effort，仍保留启动/回前台、2 分钟轮询和手动刷新兜底；首轮云端工作流/设备投递验收尚待完成。详见 [作者云控通知说明](docs/CLOUD_CONTROL_PUSH.md)。
 - **更快且受控的下载**——图片请求 X CDN 原图、保持扩展名；保留单文件 HLS/Range 并发，同时以全局 2 个活跃媒体传输限制跨链接总并发，并支持等待期间取消。
 - **媒体库与隐私手势**——同一帖子下的图片/视频堆叠预览；展开后每个媒体仍可独立管理/删除。隐私模式按住 3 秒揭示，多选使用独立入口。
 - **COUI 与 WebDAV 体验**——增加可选 COUI 风格，优化“我的”及浏览模式；更新的网盘模板能热刷新，保留用户编辑和已保存配置。
 - **可选端到端加密媒体同步**——基于恢复口令和分块 AES-GCM 密文对象，默认关闭；真机/多设备验证未完成，请先小规模试用，不要作为唯一备份。
 
-完整说明：[RELEASE_NOTES-E-0.5.1.md](docs/RELEASE_NOTES-E-0.5.1.md)
+候选说明：[RELEASE_NOTES-E-0.5.2.md](docs/RELEASE_NOTES-E-0.5.2.md) · 作者端配置：[CLOUD_CONTROL_PUSH.md](docs/CLOUD_CONTROL_PUSH.md)
 
 ---
 
@@ -57,7 +57,7 @@ Android 原生（Jetpack Compose）。无广告、无账号、无埋点——数
 
 | 当前版本 | 升级方式 |
 |---|---|
-| **E 系列（versionCode 100+）或 v1.9.11+** | 当前 E-0.5.1 仅支持 Android 13+（API 33、minSdk 33）；符合系统版本且使用正式签名包时可直接覆盖升级，建议先做网盘备份 |
+| **E 系列（versionCode 100+）或 v1.9.11+** | 当前 E-0.5.2 仅支持 Android 13+（API 33、minSdk 33）；符合系统版本且使用正式签名包时可直接覆盖升级，建议先做网盘备份 |
 | **v1.9.10 及更早** | 签名已更换，无法直接覆盖——先网盘全量备份 → 卸载 → 安装新版 → 恢复 |
 | **Android 12 及以下** | 停留在 v1.9.16（v1.9.17 起仅支持 Android 13+） |
 
@@ -86,7 +86,7 @@ JAVA_HOME="<JDK21>" ./gradlew :app:assembleRelease   # 需自备 keystore.proper
 - 发版（维护者）：推 `v*` tag → Actions 自动构建发布，说明取 `docs/` 下最新 `RELEASE_NOTES-*.md`；
   九项门禁清单见 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)。
 
-**云控体系**（改文件后由客户端轮询获取，并非服务端推送）：`x_api_manifest.json` 承载 X `queryId`、加密下发的 `bearer`、FXTwitter / Bluesky 端点、WebDAV 服务商模板、公告及引擎哈希；`cloud_config.json`（E-0.1.4 起支持）承载 `forceUpdate` 和 `flags`。两文件独立校验与记录成功时间；启动/回到前台时检查，前台期间最多每 2 分钟检查，设置 → 更新与工具 →「刷新云控配置」可绕过 TTL 立即拉取。
+**云控体系**：主线配置 JSON 更新会触发 FCM data-only 实时失效通知，新客户端随即经 HTTPS 重拉并校验权威配置；FCM 未投递时保留启动/前台轮询与手动刷新兜底。`x_api_manifest.json` 承载 X `queryId`、加密下发的 `bearer`、FXTwitter / Bluesky 端点、WebDAV 服务商模板、公告及引擎哈希；`cloud_config.json`（E-0.1.4 起支持）承载 `forceUpdate` 和 `flags`。两文件独立校验与记录成功时间；启动/回到前台时检查，前台期间最多每 2 分钟检查，设置 → 更新与工具 →「刷新云控配置」可绕过 TTL 立即拉取。
 当前已注册的 flag 消费者只有 `showDownloadDiagnostics`（Boolean，默认 `true`；本仓库配置为 `true`；设为 `false` 隐藏“下载诊断”入口）。其余合法 flag 目前只是受校验并保存/可经类型化读取 API 读取；若没有功能代码实际读取它，不会自动改变功能。拉取走直连/用户代理，失败回退 gh-proxy 镜像；无网络时保留旧缓存。详见 [docs/CLOUD_CONTROL.md](docs/CLOUD_CONTROL.md)。
 
 ---
@@ -97,12 +97,12 @@ JAVA_HOME="<JDK21>" ./gradlew :app:assembleRelease   # 需自备 keystore.proper
 |---|---|
 | INTERNET | X / Bluesky 与实验性 Instagram 解析下载、云控及 GitHub 更新、订阅检测、用户配置的网盘和代理 |
 | FOREGROUND_SERVICE (DATA_SYNC) | 大批量备份的前台进度 |
-| POST_NOTIFICATIONS | 下载 / 备份进度通知（Android 13+ 运行时申请） |
+| POST_NOTIFICATIONS | 下载、备份和作者云控更新通知（Android 13+ 运行时申请；拒绝后静默刷新仍运行） |
 | MANAGE_EXTERNAL_STORAGE | 仅用于把备份写入你指定的公共目录（可选） |
 | REQUEST_INSTALL_PACKAGES | 应用内更新 |
 
 Cookie、网盘凭证经 AndroidKeyStore + AES/GCM 加密存储，并排除出系统云备份与换机迁移；
-无统计 / 埋点 SDK，也不向 Edqiu 遥测端点发送数据。网络仅用于已启用的平台解析与下载（X / Bluesky / 实验性 Instagram）、云控和 GitHub 更新、订阅检测及你配置的网盘与代理；
+无统计 / 埋点 SDK，也不向 Edqiu 遥测端点发送数据。E-0.5.2 启用 FCM 时，Firebase Messaging 会通过 Google Play services 维护 topic 投递 token，但 app 不把设备 token 发给作者/Edqiu 服务；网络还用于已启用的平台解析与下载（X / Bluesky / 实验性 Instagram）、云控/GitHub 更新、订阅检测及你配置的网盘与代理；
 壁纸舞台仅本地渲染系统壁纸，不上传。
 
 ---
@@ -120,7 +120,8 @@ Cookie、网盘凭证经 AndroidKeyStore + AES/GCM 加密存储，并排除出�
 | 文档 | 说明 |
 |---|---|
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | **全部版本历史**（v1.3.0 起） |
-| [docs/RELEASE_NOTES-E-0.5.1.md](docs/RELEASE_NOTES-E-0.5.1.md) | 当前版本完整说明 |
+| [docs/RELEASE_NOTES-E-0.5.2.md](docs/RELEASE_NOTES-E-0.5.2.md) | 候选版本变更说明 |
+| [docs/CLOUD_CONTROL_PUSH.md](docs/CLOUD_CONTROL_PUSH.md) | 作者云控 FCM/OIDC 通知配置与验收 |
 | [docs/CLOUD_CONTROL.md](docs/CLOUD_CONTROL.md) | 云控配置与 flags 消费者指南（强更 / TTL / 服务商 / 生效矩阵） |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构：技术栈、模块划分、主要链路 |
 | [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) | 发版九项门禁清单（维护者） |

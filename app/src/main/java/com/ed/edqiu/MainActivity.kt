@@ -8,7 +8,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -33,8 +32,7 @@ import com.ed.edqiu.ui.splash.LaunchSplash
 class MainActivity : ComponentActivity() {
 
     // 2026-10 合规补齐：POST_NOTIFICATIONS（API 33+）此前只声明未申请——备份进度通知被系统静默丢弃
-    private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* 拒绝即无通知，备份照常 */ }
+    private val NOTIFICATION_PERMISSION_REQUEST = 0xC10D
 
     /**
      * 阶段 5 波 2：PiP 模式变化 → PlayerPip 状态流（组合侧 rememberIsInPipMode 订阅，
@@ -96,7 +94,10 @@ class MainActivity : ComponentActivity() {
                         android.Manifest.permission.POST_NOTIFICATIONS
                     ) == android.content.pm.PackageManager.PERMISSION_GRANTED
                     if (!granted) {
-                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        requestPermissions(
+                            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                            NOTIFICATION_PERMISSION_REQUEST,
+                        )
                     }
                 }
             }

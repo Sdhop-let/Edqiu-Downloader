@@ -40,12 +40,28 @@ val ciTestKeyPassword = ciTestKeystoreProps.getProperty("keyPassword")
 val hasCiTestSigning = ciTestStoreFile != null && ciTestStorePassword != null &&
     ciTestKeyAlias != null && ciTestKeyPassword != null
 
+// Firebase client identifiers are public configuration; FCM sender credentials stay server-side.
+fun firebaseBuildValue(name: String): String =
+    providers.gradleProperty(name).orNull?.takeIf { it.isNotBlank() }
+        ?: System.getenv(name)?.takeIf { it.isNotBlank() }
+        ?: ""
+
+fun firebaseBuildLiteral(name: String): String {
+    val value = firebaseBuildValue(name)
+    require(value.all { it.isLetterOrDigit() || it in "_:-." }) { "$name has invalid characters" }
+    return "\"$value\""
+}
+
 android {
     namespace = "com.ed.edqiu"
     compileSdk = 37
 
     defaultConfig {
         applicationId = "com.ed.Edqiu"
+        buildConfigField("String", "FIREBASE_API_KEY", firebaseBuildLiteral("FIREBASE_API_KEY"))
+        buildConfigField("String", "FIREBASE_APP_ID", firebaseBuildLiteral("FIREBASE_APP_ID"))
+        buildConfigField("String", "FIREBASE_PROJECT_ID", firebaseBuildLiteral("FIREBASE_PROJECT_ID"))
+        buildConfigField("String", "FIREBASE_SENDER_ID", firebaseBuildLiteral("FIREBASE_SENDER_ID"))
         // 2026-11-07 定案：仅支持 Android 13+（API 33）——隐私模糊/现代存储路径全量可用，
         // API<31 的 PrivacyGateBox 蒙层兜底成为死分支（保留不删，注释已标注）
         minSdk = 33
@@ -68,10 +84,10 @@ android {
         // AES-256-GCM 加密备份、R8 首开（体积 -48%）、云控 minVersionCode 强制更新 + bearer 加密
         // 2026-11-29 E-0.1.4：云控策略面板 cloud_config.json（forceUpdate 开关/门槛/文案 + flags）
         // + 云控触达修复（gh-proxy 镜像回退，无代理用户可达）+ 强更文案动态化
-        // 2026-12-04 E-0.5.1：注册 showDownloadDiagnostics flags 消费者；云控刷新立即生效；
-        // 汇总下载并发/图片原图、同作品媒体库堆叠与隐私长按、COUI 外观、WebDAV 表单修复。
-        versionCode = 106
-        versionName = "E-0.5.1"
+        // 2026-12-04 E-0.5.2：FCM 作者云控失效通知（负载只含 revision，实际配置仍经 GitHub 校验拉取）。
+        // FCM Firebase client IDs 由 Release workflow 的仓库 Variables 注入；缺配置时本地构建回退轮询。
+        versionCode = 107
+        versionName = "E-0.5.2"
 
         // 2026-09-15：只保留 arm64-v8a（Android 16/17 手机端均为 arm64），APK 从 225.9MB 降至约 80MB；
         // ffmpeg/yt-dlp 功能完整保留，x86 系模拟器不再支持
@@ -295,6 +311,10 @@ dependencies {
 
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
+
+    // FCM carries only a cloud-config invalidation hint; the app re-fetches and validates GitHub config.
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")

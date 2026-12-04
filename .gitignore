@@ -9,6 +9,7 @@ captures/
 
 # ===== 本机环境配置（含路径，不入库） =====
 local.properties
+firebase.properties
 
 # ===== 签名密钥（敏感，切勿提交） =====
 keystore.jks

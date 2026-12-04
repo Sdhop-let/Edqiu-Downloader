@@ -74,7 +74,31 @@ jobs:
       - name: Run Release lint
         run: ./gradlew :app:lintRelease --no-daemon
 
+      - name: Validate author cloud push configuration
+        env:
+          FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_SENDER_ID: ${{ vars.FIREBASE_SENDER_ID }}
+          FIREBASE_PUSH_PROJECT_ID: ${{ vars.FIREBASE_PUSH_PROJECT_ID }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_FCM_SERVICE_ACCOUNT: ${{ vars.GCP_FCM_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          for key in FIREBASE_API_KEY FIREBASE_APP_ID FIREBASE_PROJECT_ID FIREBASE_SENDER_ID FIREBASE_PUSH_PROJECT_ID GCP_WORKLOAD_IDENTITY_PROVIDER GCP_FCM_SERVICE_ACCOUNT; do
+            if [ -z "${!key}" ]; then
+              echo "::error::Missing author cloud push repository variable $key; refusing to publish a polling-only client."
+              exit 1
+            fi
+          done
+          test "$FIREBASE_PROJECT_ID" = "$FIREBASE_PUSH_PROJECT_ID" || { echo "::error::Firebase client and sender projects differ."; exit 1; }
+
       - name: Build signed release APK
+        env:
+          FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_SENDER_ID: ${{ vars.FIREBASE_SENDER_ID }}
         run: |
           set -euo pipefail
           ./gradlew :app:assembleRelease --no-daemon 2>&1 | tee build-log.txt
