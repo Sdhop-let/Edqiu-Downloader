@@ -497,7 +497,7 @@ fun phaseColor(phase: TaskPhase): Color {
         TaskPhase.PENDING, TaskPhase.RETRY_WAITING ->
             if (dark) StatusPendingDark else StatusPending
         TaskPhase.RESOLVING, TaskPhase.SELECTING, TaskPhase.DOWNLOADING ->
-            if (dark) Color(0xFF0A84FF) else Color(0xFF007AFF)
+            if (dark) Color(0xFFD1D1D6) else Color(0xFF333338)
         TaskPhase.COMPLETED ->
             if (dark) StatusDownloadedDark else StatusDownloaded
         TaskPhase.FAILED ->

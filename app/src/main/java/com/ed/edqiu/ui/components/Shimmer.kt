@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,8 +53,8 @@ fun Modifier.shimmer(): Modifier = composed {
         0.5f // 静态位：扫光停在中间，视觉近似暂停的加载提示
     }
 
-    val baseColor = Color(0xFFF5F5F5)
-    val highlightColor = Color(0xFFEEEEEE)
+    val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val highlightColor = MaterialTheme.colorScheme.surfaceContainerHighest
 
     clip(RoundedCornerShape(12.dp)).drawWithContent {
         drawContent()

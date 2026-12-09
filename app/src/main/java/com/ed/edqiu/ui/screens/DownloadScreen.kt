@@ -438,7 +438,8 @@ private fun statusText(status: DownloadStatus): String = when (status) {
 }
 
 // 状态语义色（2026-10-10 固定配色：完成=绿 失败=红 暂停=橙，与全局 iOS 语义色一致；
-// 下载中/解析中=teal，其余=iOS 蓝。
+// 2026-12-09 素白 v2：下载中/解析中 teal → 石墨（黑色 = 活跃动作，与主按钮同语言），
+// 其余等待类 iOS 蓝 → 银灰（中性等待）。
 @Composable
 private fun statusTint(status: DownloadStatus): Color {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -446,8 +447,8 @@ private fun statusTint(status: DownloadStatus): Color {
         DownloadStatus.COMPLETED -> if (dark) Color(0xFF30D158) else Color(0xFF1F8A3D)
         DownloadStatus.FAILED, DownloadStatus.CANCELLED -> if (dark) Color(0xFFFF453A) else Color(0xFFD70015)
         DownloadStatus.PAUSED -> if (dark) Color(0xFFFF9F0A) else Color(0xFFC93400)
-        DownloadStatus.DOWNLOADING, DownloadStatus.RESOLVING -> if (dark) Color(0xFF64D2FF) else Color(0xFF0F766E)
-        else -> if (dark) Color(0xFF0A84FF) else Color(0xFF007AFF)
+        DownloadStatus.DOWNLOADING, DownloadStatus.RESOLVING -> if (dark) Color(0xFFD1D1D6) else Color(0xFF333338)
+        else -> if (dark) Color(0xFF636366) else Color(0xFFAEAEB2)
     }
 }
 

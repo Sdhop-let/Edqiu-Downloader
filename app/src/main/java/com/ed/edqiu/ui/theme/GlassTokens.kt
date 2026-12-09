@@ -35,19 +35,6 @@ object GlassTokens {
     fun frostBlur(frost: Float): Dp =
         (FROST_BLUR_MIN + FROST_BLUR_SPAN * frost.coerceIn(0f, 1f)).dp
 
-    /** 壁纸舞台虚化半径（GlassBackground 可见层恒定 28dp：壁纸成"氛围层"而非"内容层"）。 */
-    val WallpaperBlur = 28.dp
-
-    /**
-     * 背景柔化半径映射：frost² × 64dp（默认 0.6 → 约 23dp）。
-     * EdqiuApp 传给 GlassBackground.blurRadius（此前公式只写在 AppNav 调用处，
-     * 与 GlassSurface 卡片磨砂雾场「粒度一致」的约定见该处注释）。
-     */
-    fun backdropBlur(frost: Float): Dp {
-        val f = frost.coerceIn(0f, 1f)
-        return (f * f * 64f).dp
-    }
-
     /** 悬浮底栏固定轻磨砂（2026-10-22「底部透字」定版 8dp，不随全局滑块）。 */
     val TabBarBlur = 8.dp
 

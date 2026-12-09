@@ -337,7 +337,7 @@ private fun MediaPreview(data: SavedLink, privacyEnabled: Boolean) {
                     .fillMaxSize()
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF101417), Color(0xFF2563EB), Color(0xFF14B8A6))
+                            listOf(Color(0xFF17171A), Color(0xFF333338), Color(0xFF5C5C62))
                         )
                     ),
                 contentAlignment = Alignment.Center

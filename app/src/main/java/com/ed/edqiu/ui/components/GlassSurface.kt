@@ -359,12 +359,32 @@ private fun BoxScope.GlassSurfaceLights(
  * @param tier 玻璃层级
  * @param shape 玻璃形状
  */
+/**
+ * 无彩色判定（2026-12-09 素白 v2）：RGB 通道极差 < 24 视为灰阶色。
+ * 用于区分「月白 · 石墨」中性主题与彩色主题（COUI 橙 spread≈182），
+ * 玻璃 seed / 色场光斑据此分流打磨策略。
+ */
+private fun isMonoColor(c: Color): Boolean {
+    if (c == Color.Unspecified || c.alpha <= 0f) return false
+    val r = (c.red * 255).toInt()
+    val g = (c.green * 255).toInt()
+    val b = (c.blue * 255).toInt()
+    return maxOf(r, g, b) - minOf(r, g, b) < 24
+}
+
 @Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
     tier: GlassTier = GlassTier.L1,
     shape: Shape = RoundedCornerShape(GlassTokens.CardCorner),
     tint: Color = MaterialTheme.colorScheme.primaryContainer,
+    /**
+     * 是否允许真折射路径（2026-12-09 身份编辑修复）：
+     * 默认 true；[androidx.compose.ui.window.Dialog] 独立窗口内的调用方必须传 false——
+     * stageBackdrop 层注册在主窗口，跨窗口 drawBackdrop 在部分 OEM 上渲染异常
+     * （弹窗内容不可交互/白板）。SmoothAlertDialog 即此强制程序化玻璃路径。
+     */
+    allowRealRefraction: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val dark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
@@ -402,10 +422,16 @@ fun GlassSurface(
 
     // 2026-09-21 投影已移除：shadow 的外扩模糊会从透明玻璃背后透出（长方形色块）。
     // 层级浮起感改由材质承担（顶光 + 内高光描边 + tier.bgAlpha 分级 + 内描边边缘光）。
-    // 2026-10-21：edgeSeed 覆盖逻辑已随「玻璃描边颜色」设置项移除——恒取主题 primary（固定绿）。
-    val edgeSeed = MaterialTheme.colorScheme.primary
-        .takeIf { it != Color.Unspecified && it.alpha > 0f }
-        ?: tint
+    // 2026-10-21：edgeSeed 覆盖逻辑已随「玻璃描边颜色」设置项移除——恒取主题 primary。
+    // 2026-12-09 素白 v2：中性（无彩色）accent 时，浅色卡上黑 seed 内描边呈脏黑边——
+    // 换银灰 seed #C7C7CC（精致银边）；深色模式 primary 本身是月白银，直接用。
+    // 彩色主题（COUI 橙）行为不变，仍取 primary。
+    val rawSeed = MaterialTheme.colorScheme.primary
+    val edgeSeed = when {
+        !isMonoColor(rawSeed) -> rawSeed.takeIf { it != Color.Unspecified && it.alpha > 0f } ?: tint
+        dark -> rawSeed
+        else -> Color(0xFFC7C7CC)
+    }
     // ── 真折射路径判定（2026-10-24 独立舞台架构落地，重新开放）──
     // 采样源从 LocalAppBackdrop（AppNavigation 就近覆盖为 shellBackdrop，捕获 NavHost
     // 页面内容——链内含卡片自身）切换为 LocalStageBackdrop（GlassBackground 背景层捕获，
@@ -418,7 +444,8 @@ fun GlassSurface(
     // 的问题，不是「链内元素不能有真折射」的问题。铁律修正表述：**任何组件都不能
     // drawBackdrop 一条包含自己的捕获链**；链内元素采样「不含自己的另一条链」是安全的。
     val stageBackdrop = LocalStageBackdrop.current
-    val canReal = stageBackdrop != null &&
+    val canReal = allowRealRefraction &&
+        stageBackdrop != null &&
         Build.VERSION.SDK_INT >= 33 &&
         liquidGlass &&
         shape is CornerBasedShape
@@ -639,19 +666,17 @@ fun MediaGlassSurface(
  * 2026-10-22 落地用户拍板：**背景接真实内容——系统壁纸虚化铺底，玻璃折射真实照片**。
  * 程序化色场无论怎么调都是平滑渐变（磨砂/折射采到均匀色，无细节）；
  * 壁纸 = 用户个性化、全场唯一、自动更新的真实图像源。结构：
- * - 有壁纸：壁纸 Image（Crop + blur 28dp 虚化，全屏层默认 clamp 正确用法）
+ * - 有壁纸：壁纸 Image（Crop 全清晰铺底——2026-12-09 用户定案「背景图模糊去除」，
+ *   原 28dp 固定虚化 + 外层 backdropBlur 双重模糊均移除，可读性由 scrim 保障）
  *   + 可读性 scrim（深色压暗 0.42 / 浅色提亮 0.38）+ **光斑减半**保留色彩氛围；
  * - 无壁纸（加载失败/无壁纸）：落回「中性基底 + 局部光斑团」色场，无缝降级。
  * - **舞台捕获层（2026-10-24）**：本函数同时捕获一份「壁纸锐源 + scrim」（无 blur）
  *   经 [LocalStageBackdrop] 提供出去——卡片等链内元素的真玻璃采样源，
  *   详见该 CompositionLocal 的 KDoc。
- *
- * [blurRadius] 仍作用于该背景层（柔化光晕边缘）。
  */
 @Composable
 fun GlassBackground(
     modifier: Modifier = Modifier,
-    blurRadius: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -723,25 +748,20 @@ fun GlassBackground(
             }
             StageSpots(scheme = scheme, dark = dark, wPx = wPx, hPx = hPx, minPx = minPx, spotScale = spotScale)
         }
-        // 背景层包在内部 Box 中应用 blur → 仅柔化背景，不影响前景 content
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .let { if (blurRadius > 0.dp) it.blur(blurRadius) else it }
-        ) {
+        // 背景层（2026-12-09 背景模糊去除：原外层 backdropBlur 整层柔化已移除——
+        // 它的实际作用就是糊壁纸，渐变/光斑本身平滑无感，参数连带清理）
+        Box(modifier = Modifier.fillMaxSize()) {
             if (wallpaper != null) {
-                // ── 壁纸舞台（2026-10-22）：真实照片虚化铺底 ──
-                // 28dp 高斯让壁纸成为"氛围层"而非"内容层"——保留明暗起伏与色块，
-                // 抹掉可辨识细节，前景卡片/文字不被干扰。全屏层用默认 Rectangle
-                // clamp（边缘延伸填充，v1.4.6 教训的正确用法面）
+                // ── 壁纸舞台（2026-10-22）：真实照片全清晰铺底 ──
+                // 2026-12-09 用户定案：删除 28dp 固定虚化，壁纸从"氛围层"回归"内容层"。
+                // 明暗起伏与可辨识细节全部保留；前景可读性由 scrim 压明度保障。
+                // 全屏层用默认 Rectangle clamp（边缘延伸填充，v1.4.6 教训的正确用法面）
                 Image(
                     bitmap = wallpaper!!,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(GlassTokens.WallpaperBlur)
+                    modifier = Modifier.fillMaxSize()
                 )
                 // 可读性 scrim：深色压暗（前景白字对比）、浅色提亮（前景黑字对比）——
                 // 只压壁纸明度，不压色相，玻璃磨砂后仍有真实色彩
@@ -796,14 +816,19 @@ private fun StageSpots(
     minPx: Float,
     spotScale: Float
 ) {
-    // 左上主光斑：primary 饱和团（局部，非平铺）
+    // 2026-12-09 素白 v2 打磨：中性主题（月白 · 石墨）走五层银灰光场——
+    // 银白主斑 + 暖灰米斑 + 灰影团 + 白光斑 + 银灰回弹，玻璃折射采丝绸级明暗；
+    // 彩色主题（COUI）保留原 primary/tertiary 双斑结构。
+    val mono = isMonoColor(scheme.primary)
+    // 左上主光斑：彩色 = primary 饱和团 / 素白 = 银白主光带（局部，非平铺）
     Box(
         Modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        scheme.primary.copy(alpha = (if (dark) 0.55f else 0.44f) * spotScale),
+                        (if (mono) Color.White else scheme.primary)
+                            .copy(alpha = (if (mono) (if (dark) 0.10f else 0.85f) else (if (dark) 0.55f else 0.44f)) * spotScale),
                         Color.Transparent
                     ),
                     center = Offset(wPx * 0.15f, hPx * 0.10f),
@@ -811,14 +836,15 @@ private fun StageSpots(
                 )
             )
     )
-    // 右中次光斑：tertiary 青，与主光斑对角呼应
+    // 右中次光斑：彩色 = tertiary 对角呼应 / 素白 = 暖灰米斑（唯一暖调素材）
     Box(
         Modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        scheme.tertiary.copy(alpha = (if (dark) 0.45f else 0.40f) * spotScale),
+                        (if (mono) (if (dark) Color(0xFF3A3A3E) else Color(0xFFE8E4DE)) else scheme.tertiary)
+                            .copy(alpha = (if (mono) (if (dark) 0.50f else 0.60f) else (if (dark) 0.45f else 0.40f)) * spotScale),
                         Color.Transparent
                     ),
                     center = Offset(wPx * 0.88f, hPx * 0.32f),
@@ -827,8 +853,7 @@ private fun StageSpots(
             )
     )
     // 中部暗影团：深色 = 大黑团、浅色 = 灰影团——制造整屏唯一的大暗部，
-    // 让上方光斑「亮得起来」、玻璃明暗可辨（浅色档 0.12→0.22：白场上这条
-    // 灰带就是浅色玻璃「存在感」的主要来源）
+    // 让上方光斑「亮得起来」、玻璃明暗可辨（素白浅色 0.22→0.18，避免压场）
     Box(
         Modifier
             .fillMaxSize()
@@ -836,7 +861,7 @@ private fun StageSpots(
                 Brush.radialGradient(
                     colors = listOf(
                         (if (dark) Color.Black else Color(0xFF48484A))
-                            .copy(alpha = (if (dark) 0.55f else 0.22f) * spotScale),
+                            .copy(alpha = (if (mono) (if (dark) 0.55f else 0.18f) else (if (dark) 0.55f else 0.22f)) * spotScale),
                         Color.Transparent
                     ),
                     center = Offset(wPx * 0.50f, hPx * 0.54f),
@@ -844,15 +869,15 @@ private fun StageSpots(
                 )
             )
     )
-    // 左下小高光团：白光「物」（深色模式玻璃高光素材；浅色改淡绿补光）
+    // 左下小高光团：彩色浅色 = primary 补光 / 素白 = 白光「物」（浅色丝绸高光层）
     Box(
         Modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        (if (dark) Color.White else scheme.primary)
-                            .copy(alpha = (if (dark) 0.10f else 0.28f) * spotScale),
+                        (if (mono) Color.White else if (dark) Color.White else scheme.primary)
+                            .copy(alpha = (if (mono) (if (dark) 0.16f else 0.70f) else (if (dark) 0.10f else 0.28f)) * spotScale),
                         Color.Transparent
                     ),
                     center = Offset(wPx * 0.12f, hPx * 0.74f),
@@ -860,14 +885,15 @@ private fun StageSpots(
                 )
             )
     )
-    // 底部反光团：primary 回弹，给底栏玻璃一点色彩素材
+    // 底部反光团：彩色 = primary 回弹（给底栏玻璃供色） / 素白 = 银灰回弹
     Box(
         Modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        scheme.primary.copy(alpha = (if (dark) 0.20f else 0.22f) * spotScale),
+                        (if (mono) (if (dark) Color(0xFF48484A) else Color(0xFFAEAEB2)) else scheme.primary)
+                            .copy(alpha = (if (mono) (if (dark) 0.30f else 0.20f) else (if (dark) 0.20f else 0.22f)) * spotScale),
                         Color.Transparent
                     ),
                     center = Offset(wPx * 0.78f, hPx * 0.90f),

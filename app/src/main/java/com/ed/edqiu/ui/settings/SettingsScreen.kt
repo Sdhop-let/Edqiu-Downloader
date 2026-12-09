@@ -449,7 +449,7 @@ fun SettingsScreen(
                     ) { Text("保存") }
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color(0xFFE2E8F0))
+            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
             // ── ② 下载监控目录：收件箱扫描来源（自「下载与监控」整合至此） ──
             GroupLabel("② 下载监控目录 · 收件箱扫描")
@@ -513,7 +513,7 @@ fun SettingsScreen(
             }) {
                 Text("恢复默认监控目录")
             }
-            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color(0xFFE2E8F0))
+            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
             // ── ③ 数据备份路径：数据备份（自「存储与备份」整合至此） ──
             GroupLabel("③ 数据备份路径 · 数据备份")
@@ -630,7 +630,7 @@ fun SettingsScreen(
                 Spacer(Modifier.width(8.dp))
                 Text("立即备份")
             }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color(0xFFE2E8F0))
+            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             // ── 手动导出 / 导入 ──
             GroupLabel("手动导出 / 导入")
             Text(
@@ -654,7 +654,7 @@ fun SettingsScreen(
             }
             // 原「关于与诊断」的导入语义提示，归位到导入按钮旁边（2026-09-28）
             StatusLine(Icons.Default.Restore, "导入恢复会保留已下载状态、文件路径和下载时间")
-            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color(0xFFE2E8F0))
+            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             // ── 备份状态 ──
             GroupLabel("备份状态")
             lastBackupAt?.let {
@@ -666,7 +666,7 @@ fun SettingsScreen(
             lastBackupError?.let {
                 Text("最近错误：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color(0xFFE2E8F0))
+            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             // ── 阶段 6：加密备份 + 恢复向导（分步状态机；口令不落盘） ──
             EncryptedBackupSection(encryptedBackupVm)
         }
@@ -1130,8 +1130,8 @@ private fun ThemeSettingsSection(
             }
         }
 
-        // 2026-10-21：「颜色」卡组已整组移除——主题全局固定 iOS 绿（FixedScheme.FIXED_ACCENT），
-        // 强调色不可配置，取色器相关 UI 与死代码一并清理
+        // 2026-10-21：「颜色」卡组已整组移除——主题全局固定「月白 · 石墨」对（FixedScheme.FIXED_ACCENT，
+        // 2026-12-09 素白 v2），强调色不可配置，取色器相关 UI 与死代码一并清理
 
         // ===== 玻璃与底栏卡组（2026-09-28 二次重组：模糊/玻璃/底栏同属材质形态） =====
         GroupCard(

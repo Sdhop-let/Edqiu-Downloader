@@ -81,7 +81,7 @@ fun ModeChooserScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0F0D))
+            .background(Color(0xFF0C0C0D))
     ) {
         // 舞台层：壁纸（Crop + 压暗）
         wallpaper?.let { wp ->
@@ -195,7 +195,7 @@ fun ModeChooserScreen(
                     onCheckedChange = { rememberChoice = it },
                     colors = CheckboxDefaults.colors(
                         checkedColor = Color.White,
-                        checkmarkColor = Color(0xFF0B0F0D),
+                        checkmarkColor = Color(0xFF0C0C0D),
                         uncheckedColor = Color.White.copy(alpha = 0.72f),
                     ),
                 )

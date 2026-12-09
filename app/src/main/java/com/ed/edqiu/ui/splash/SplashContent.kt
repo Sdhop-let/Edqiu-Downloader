@@ -98,7 +98,7 @@ fun SplashContent(onSkip: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0F0D))
+            .background(Color(0xFF0C0C0D))
             // 整页点按跳过（保留旧交互；无涟漪）
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -118,12 +118,12 @@ fun SplashContent(onSkip: () -> Unit) {
             )
         }
         // scrim：压住壁纸保文字对比（开屏文字为固定白色系）
-        Box(Modifier.fillMaxSize().background(Color(0xFF0B0F0D).copy(alpha = 0.55f)))
-        // 绿光斑：与主界面色场同语言（左上主光斑 + 右下回弹）
+        Box(Modifier.fillMaxSize().background(Color(0xFF0C0C0D).copy(alpha = 0.55f)))
+        // 银灰光斑：与主界面素白色场同语言（左上银白主光斑 + 右下石墨回弹，2026-12-09 素白 v2）
         Box(
             Modifier.fillMaxSize().background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF34C759).copy(alpha = 0.22f), Color.Transparent),
+                    colors = listOf(Color(0xFFC7C7CC).copy(alpha = 0.20f), Color.Transparent),
                     center = Offset(x = 260f, y = 380f),
                     radius = 900f
                 )
@@ -132,7 +132,7 @@ fun SplashContent(onSkip: () -> Unit) {
         Box(
             Modifier.fillMaxSize().background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF4AC8FF).copy(alpha = 0.10f), Color.Transparent),
+                    colors = listOf(Color(0xFF8E8E93).copy(alpha = 0.08f), Color.Transparent),
                     center = Offset(x = 1100f, y = 2300f),
                     radius = 800f
                 )
@@ -154,7 +154,7 @@ fun SplashContent(onSkip: () -> Unit) {
             Spacer(Modifier.height(26.dp))
             Text(
                 text = "Edqiu",
-                color = Color(0xFFF4FBF6),
+                color = Color(0xFFF5F4F2),
                 fontSize = 34.sp,
                 fontWeight = FontWeight.Black,
                 letterSpacing = 1.5.sp,
@@ -166,7 +166,7 @@ fun SplashContent(onSkip: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text(
                 text = "X 视频收件箱 · 媒体库 · 订阅",
-                color = Color(0xFFBFE8CD).copy(alpha = 0.85f),
+                color = Color(0xFFB9B7B4).copy(alpha = 0.85f),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 2.sp,
@@ -251,7 +251,7 @@ private fun GlassEmblem(sweep: Float, modifier: Modifier = Modifier) {
                 }
             }
     ) {
-        // 内核：深色玻璃底 + 绿色辉光
+        // 内核：深色玻璃底 + 石墨辉光（素白 v2）
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -260,8 +260,8 @@ private fun GlassEmblem(sweep: Float, modifier: Modifier = Modifier) {
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF2FA352).copy(alpha = 0.55f),
-                            Color(0xFF0E1F16).copy(alpha = 0.92f)
+                            Color(0xFF333338).copy(alpha = 0.55f),
+                            Color(0xFF17171A).copy(alpha = 0.92f)
                         )
                     )
                 ),
@@ -269,7 +269,7 @@ private fun GlassEmblem(sweep: Float, modifier: Modifier = Modifier) {
         ) {
             Text(
                 text = "E",
-                color = Color(0xFFEAFBF0),
+                color = Color(0xFFF5F4F2),
                 fontSize = 44.sp,
                 fontWeight = FontWeight.Black,
                 letterSpacing = (-1).sp

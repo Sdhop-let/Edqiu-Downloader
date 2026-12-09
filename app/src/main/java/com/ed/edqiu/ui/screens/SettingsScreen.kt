@@ -790,7 +790,7 @@ fun DownloaderSettingsPage(
                             }
                         )
                     }
-                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     ActionRow(
                         title = "检查 App 更新",
                         subtitle = "当前版本 ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -799,7 +799,7 @@ fun DownloaderSettingsPage(
                         actionText = if (isCheckingAppUpdate) "检查中" else "检查",
                         onClick = { checkAppUpdate() }
                     )
-                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     ActionRow(
                         title = "刷新云控配置",
                         subtitle = cloudControlFeedback ?: if (cloudControlFetchedAt > 0L) {
@@ -829,7 +829,7 @@ fun DownloaderSettingsPage(
                     // 下载诊断入口（可由 cloud_config.flags.showDownloadDiagnostics 远程显隐）：
                     // 任务阶段 / 引擎健康 / 降级链路，跳转 edqiu_diagnostics 二级页
                     if (XApiClient.cloudFlagBoolean(XApiClient.CloudFlagKeys.SHOW_DOWNLOAD_DIAGNOSTICS, default = true)) {
-                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
+                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1003,7 +1003,7 @@ fun DownloaderSettingsPage(
                         }
                     }
 
-                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     SettingRow(
                         title = "Twitter / X Cookie",
                         subtitle = if (cookiesConfigured) "已配置，可用于登录态解析" else "未配置，默认使用公开解析能力",
@@ -1051,7 +1051,7 @@ fun DownloaderSettingsPage(
                         ) { Text("清除") }
                     }
 
-                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     // 第三方解析兜底（P0-1 第三层）：端点留空 = 关闭
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Icon(Icons.Outlined.Extension, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
@@ -1097,7 +1097,7 @@ fun DownloaderSettingsPage(
                     ) { Text("保存第三方兜底") }
 
                     // 2026-11-12 下载行为并入网络连接（原独立「下载行为」分区）
-                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Color(0xFFE2E8F0))
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Icon(Icons.Outlined.Download, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                         Column(modifier = Modifier.weight(1f)) {

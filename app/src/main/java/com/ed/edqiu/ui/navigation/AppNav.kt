@@ -389,9 +389,7 @@ fun EdqiuApp(container: AppContainer) {
                                     .fillMaxSize()
                                     .layerBackdrop(appBackdrop)
                             ) {
-                                GlassBackground(
-                                    blurRadius = com.ed.edqiu.ui.theme.GlassTokens.backdropBlur(frostStrength)
-                                ) {
+                                GlassBackground {
                                     // ===== 常驻主界面：浮层打开时按过渡规格以 1/3 速向左
                                     // 滑出并淡出（alpha 1→0.3），随右缘拖拽跟手可逆。
                                     // 2026-10 冻结修复：closeProgress 改为在 graphicsLayer 块内

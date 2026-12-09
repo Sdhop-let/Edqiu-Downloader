@@ -237,7 +237,7 @@ private fun ConnectionCard(state: SyncDetailUiState) {
                     .clip(RoundedCornerShape(12.dp))
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF34C759), Color(0xFF0A2540))
+                            listOf(Color(0xFF333338), Color(0xFF17171A))
                         )
                     ),
                 contentAlignment = Alignment.Center,
