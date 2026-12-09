@@ -152,7 +152,11 @@ fun SmoothAlertDialog(
                 .fillMaxWidth(DIALOG_WIDTH_FRACTION)
                 .widthIn(max = 560.dp),
             tier = GlassTier.L3,
-            shape = shape
+            shape = shape,
+            // 2026-12-09 身份编辑修复：Dialog 是独立窗口，stageBackdrop 注册在主窗口——
+            // 跨窗口 drawBackdrop 在部分 OEM（ColorOS 实测）上渲染异常导致弹窗不可交互。
+            // 强制走程序化玻璃路径（本组件 KDoc 一直声称的行为，此前未在代码层强制）。
+            allowRealRefraction = false
         ) {
             // 可读性衬底（2026-10-21 实机回调）：纯玻璃 L3 在浅色主题下 alpha 不足，
             // 正文（onSurfaceVariant）与透过来的卡片文字混在一起读不清。垫一层 78%

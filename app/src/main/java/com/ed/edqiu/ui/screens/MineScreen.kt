@@ -99,7 +99,7 @@ private enum class SubMenu { LIBRARY, NETWORK, SETTINGS }
  * 我的（2026-10-20 定稿：新头部 + 统计卡保留，入口列表恢复 v1.9.2 旧版六领域卡）。
  *
  * 版式（自上而下）：
- * - 220dp 平台色渐变头（#5E5CE6 → #007AFF → #0A2540）：68dp「秋」头像 + 小秋 + 版本行；
+ * - 身份区横排档案风（2026-12-09 素白 v2）：70dp 玻璃环头像 + 昵称/@ID/版本行，整列可点编辑；
  * - L1 统计卡：三列等宽 + 1px 分隔 + 等宽数字（已下载 / 占用空间 / 收件箱，全部真实计数）；
  * - 三张领域卡（2026-11-12 IA 精简，点标题展开子项）：作品库 / 网络与同步 / 设置；
  *   原「订阅与自动化/外观与播放/存储与备份/通用/关于本机」五块合并进上述三卡。
@@ -129,17 +129,34 @@ fun MineScreen(mineNav: MineNav) {
     val profileAvatarPath by settingsRepo.profileAvatarPathFlow.collectAsStateWithLifecycle(initialValue = "")
     val displayName = profileName.ifBlank { "小秋" }
     val displayId = profileId.ifBlank { "edqiu_local" }
-    var showAvatarDialog by remember { mutableStateOf(false) }
-    var showEditDialog by remember { mutableStateOf(false) }
+    // 2026-12-09 身份编辑重设计（页内展开面板，弃弹窗）：真机实证（PLK110/ColorOS 17）
+    // TextField 置于 Dialog 独立窗口时，IME 弹出的瞬间 ColorOS 浮窗系统（Flexible Task/
+    // ZoomInsetsController）介入窗口重组，弹窗被静默销毁（"修改时弹窗突然消失"）。
+    // 全 app 规范本就如此：所有带输入框的表单都在页内（EdqiuSettingsScreen 分区页），
+    // 唯一把 TextField 塞进弹窗的就是这里——现回归页内展开面板，弹窗只承载纯按钮反馈。
+    var avatarPanel by remember { mutableStateOf(false) }
+    var editPanel by remember { mutableStateOf(false) }
     var identityError by remember { mutableStateOf<String?>(null) }
-    // 相册选图（photo picker，无需存储权限）：保存成功切 DataStore 路径，失败弹窗说明
+    // 2026-12-09 身份编辑修复：保存成功也走弹窗确认（反馈一律弹窗约定）——
+    // 旧实现成功静默、失败也静默（editSafe 吞错），用户无法区分「改成了」与「没写进去」
+    var identitySaved by remember { mutableStateOf(false) }
+    // 相册选图（photo picker，无需存储权限）：
+    // 2026-12-09 修复换头像断链——新顺序 = 落盘新文件 → 写 DataStore 确认 → 删旧文件；
+    // 写入失败回滚删新文件并弹错，旧头像路径全程不被触碰
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             identityScope.launch {
                 val previous = profileAvatarPath
-                val saved = AvatarStore.saveFromUri(context, uri, previous)
+                val saved = AvatarStore.saveFromUri(context, uri)
                 if (saved != null) {
-                    settingsRepo.setProfileAvatarPath(saved)
+                    val ok = settingsRepo.setProfileAvatarPath(saved)
+                    if (ok) {
+                        if (previous.isNotBlank()) AvatarStore.deleteAvatar(previous)
+                        identitySaved = true
+                    } else {
+                        AvatarStore.deleteAvatar(saved)
+                        identityError = "头像保存失败（写入未确认），请重试或换一张图片"
+                    }
                 } else {
                     identityError = "头像保存失败，请重试或换一张图片"
                 }
@@ -188,7 +205,11 @@ fun MineScreen(mineNav: MineNav) {
                     shape = CircleShape,
                     modifier = Modifier
                         .size(70.dp)
-                        .pressableNoRipple { showAvatarDialog = true }
+                        .pressableNoRipple {
+                            // 两个面板互斥：开头像条必收编辑面板，反之亦然
+                            editPanel = false
+                            avatarPanel = !avatarPanel
+                        }
                 ) {
                     Box(
                         modifier = Modifier
@@ -199,30 +220,22 @@ fun MineScreen(mineNav: MineNav) {
                         contentAlignment = Alignment.Center,
                     ) {
                         if (profileAvatarPath.isNotBlank()) {
-                            AsyncImage(
-                                model = File(profileAvatarPath),
-                                contentDescription = "头像",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(Color(0xFFFFD36E), Color(0xFFFF375F))
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = displayName.firstOrNull()?.toString() ?: "秋",
-                                    color = Color.White,
-                                    fontSize = 26.sp,
-                                    fontWeight = FontWeight.ExtraBold,
+                            // 2026-12-09：文件缺失兜底——AsyncImage 加载失败（旧链路删除残留/
+                            // 存储迁移）时退回首字渐变头像，不再渲染空白圆
+                            var avatarLoadFailed by remember(profileAvatarPath) { mutableStateOf(false) }
+                            if (!avatarLoadFailed) {
+                                AsyncImage(
+                                    model = File(profileAvatarPath),
+                                    contentDescription = "头像",
+                                    contentScale = ContentScale.Crop,
+                                    onError = { avatarLoadFailed = true },
+                                    modifier = Modifier.fillMaxSize(),
                                 )
+                            } else {
+                                DefaultAvatarBadge(displayName)
                             }
+                        } else {
+                            DefaultAvatarBadge(displayName)
                         }
                     }
                 }
@@ -231,7 +244,10 @@ fun MineScreen(mineNav: MineNav) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .pressableNoRipple { showEditDialog = true },
+                        .pressableNoRipple {
+                        avatarPanel = false
+                        editPanel = !editPanel
+                    },
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -271,88 +287,131 @@ fun MineScreen(mineNav: MineNav) {
             }
         }
 
-        // 身份编辑弹窗（2026-11-07）：头像设置 / 昵称与 ID 编辑 / 失败提示
-        if (showAvatarDialog) {
-            SmoothAlertDialog(
-                onDismissRequest = { showAvatarDialog = false },
-                title = { Text("头像设置") },
-                text = {
-                    Column {
-                        TextButton(onClick = {
-                            showAvatarDialog = false
-                            photoPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        }) { Text("从相册选择") }
-                        if (profileAvatarPath.isNotBlank()) {
-                            TextButton(onClick = {
-                                showAvatarDialog = false
-                                identityScope.launch {
-                                    AvatarStore.deleteAvatar(profileAvatarPath)
-                                    settingsRepo.setProfileAvatarPath(null)
-                                }
-                            }) { Text("恢复默认头像") }
-                        }
-                        TextButton(onClick = { showAvatarDialog = false }) { Text("取消") }
-                    }
-                },
-                confirmButton = {},
-            )
+        // ===== 身份操作面板（2026-12-09 页内展开）：展开时返回键先收面板再退页面 =====
+        androidx.activity.compose.BackHandler(enabled = avatarPanel || editPanel) {
+            avatarPanel = false
+            editPanel = false
         }
-        if (showEditDialog) {
-            var nameInput by remember(showEditDialog) { mutableStateOf(profileName) }
-            var idInput by remember(showEditDialog) { mutableStateOf(profileId) }
+
+        // 头像操作条：页内展开（无 Dialog 窗口，规避 ColorOS 弹窗+IME 互斥 bug）
+        AnimatedVisibility(
+            visible = avatarPanel,
+            enter = fadeIn() + androidx.compose.animation.expandVertically(),
+            exit = fadeOut() + androidx.compose.animation.shrinkVertically()
+        ) {
+            GlassSurface(
+                tier = GlassTier.L1,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    TextButton(onClick = {
+                        avatarPanel = false
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }) { Text("从相册选择") }
+                    if (profileAvatarPath.isNotBlank()) {
+                        TextButton(onClick = {
+                            avatarPanel = false
+                            identityScope.launch {
+                                // 2026-12-09：写入确认后才删文件——旧实现先删文件再写路径，
+                                // 写失败时路径指向已删文件，头像永久丢失
+                                val ok = settingsRepo.setProfileAvatarPath(null)
+                                if (ok) {
+                                    AvatarStore.deleteAvatar(profileAvatarPath)
+                                    identitySaved = true
+                                } else {
+                                    identityError = "恢复默认头像失败（写入未确认），请重试"
+                                }
+                            }
+                        }) { Text("恢复默认头像") }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { avatarPanel = false }) { Text("取消") }
+                }
+            }
+        }
+
+        // 身份编辑面板：页内展开（2026-12-09），与 EdqiuSettingsScreen 表单同一范式
+        AnimatedVisibility(
+            visible = editPanel,
+            enter = fadeIn() + androidx.compose.animation.expandVertically(),
+            exit = fadeOut() + androidx.compose.animation.shrinkVertically()
+        ) {
             // 2026-11-07 审计修复：ID 输入校验——旧实现 take(24) 截断了事，空格/@/中文
             // 全放行（显示成 @@x），空白 ID 静默回退 edqiu_local。限定合法字符集，
             // 非法即禁用保存并提示
+            var nameInput by remember(editPanel) { mutableStateOf(profileName) }
+            var idInput by remember(editPanel) { mutableStateOf(profileId) }
             val idValid = idInput.isNotBlank() && idInput.all { it.isLetterOrDigit() || it == '_' || it == '.' }
             val nameTooLong = nameInput.length > 24
-            SmoothAlertDialog(
-                onDismissRequest = { showEditDialog = false },
-                title = { Text("编辑身份") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = nameInput,
-                            onValueChange = { input -> nameInput = input.replace("\n", "").take(24) },
-                            label = { Text("昵称") },
-                            supportingText = { if (nameTooLong) Text("最多 24 个字符", color = MaterialTheme.colorScheme.error) },
-                            isError = nameTooLong,
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = idInput,
-                            onValueChange = { input ->
-                                // 输入即清洗：去空白与 @（显示时自动加 @ 前缀）
-                                idInput = input.filterNot { it.isWhitespace() || it == '@' }.take(24)
-                            },
-                            label = { Text("ID（显示为 @ 后缀）") },
-                            supportingText = {
-                                if (idInput.isNotBlank() && !idValid) {
-                                    Text("仅支持字母、数字、下划线和点", color = MaterialTheme.colorScheme.error)
-                                }
-                            },
-                            isError = !idValid,
-                            singleLine = true,
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = idValid && !nameTooLong,
-                        onClick = {
-                            showEditDialog = false
-                            identityScope.launch {
-                                settingsRepo.setProfileName(nameInput.trim())
-                                settingsRepo.setProfileId(idInput)
+            GlassSurface(
+                tier = GlassTier.L1,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { input -> nameInput = input.replace("\n", "").take(24) },
+                        label = { Text("昵称") },
+                        supportingText = { if (nameTooLong) Text("最多 24 个字符", color = MaterialTheme.colorScheme.error) },
+                        isError = nameTooLong,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = idInput,
+                        onValueChange = { input ->
+                            // 输入即清洗：去空白与 @（显示时自动加 @ 前缀）
+                            idInput = input.filterNot { it.isWhitespace() || it == '@' }.take(24)
+                        },
+                        label = { Text("ID（显示为 @ 后缀）") },
+                        supportingText = {
+                            if (idInput.isNotBlank() && !idValid) {
+                                Text("仅支持字母、数字、下划线和点", color = MaterialTheme.colorScheme.error)
                             }
-                        }
-                    ) { Text("保存") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showEditDialog = false }) { Text("取消") }
+                        },
+                        isError = !idValid,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { editPanel = false }) { Text("取消") }
+                        TextButton(
+                            enabled = idValid && !nameTooLong,
+                            onClick = {
+                                editPanel = false
+                                identityScope.launch {
+                                    // 2026-12-09 身份编辑修复：写入结果回传弹窗反馈，
+                                    // 失败不再静默（editSafe 旧链路写失败 = 假装保存成功）
+                                    val okName = settingsRepo.setProfileName(nameInput.trim())
+                                    val okId = settingsRepo.setProfileId(idInput)
+                                    if (okName && okId) identitySaved = true
+                                    else identityError = "保存未写入存储，请重试；若持续失败请检查存储空间"
+                                }
+                            }
+                        ) { Text("保存") }
+                    }
                 }
-            )
+            }
         }
         identityError?.let { message ->
             SmoothAlertDialog(
@@ -361,6 +420,16 @@ fun MineScreen(mineNav: MineNav) {
                 text = { Text(message) },
                 confirmButton = {
                     TextButton(onClick = { identityError = null }) { Text("知道了") }
+                }
+            )
+        }
+        if (identitySaved) {
+            SmoothAlertDialog(
+                onDismissRequest = { identitySaved = false },
+                title = { Text("操作成功") },
+                text = { Text("身份信息已更新") },
+                confirmButton = {
+                    TextButton(onClick = { identitySaved = false }) { Text("知道了") }
                 }
             )
         }
@@ -432,6 +501,31 @@ fun MineScreen(mineNav: MineNav) {
 /** 展开态切换：再点一次同一张卡收起，点别的卡换展开（手风琴）。 */
 private fun toggle(current: SubMenu?, target: SubMenu): SubMenu? =
     if (current == target) null else target
+
+/**
+ * 默认头像徽记（2026-12-09 从 MineScreen 内联提取复用）：
+ * 品牌暖渐变底 + 首字。自定义头像缺失/加载失败时兜底展示。
+ */
+@Composable
+private fun DefaultAvatarBadge(displayName: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF333338), Color(0xFF17171A))
+                )
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = displayName.firstOrNull()?.toString() ?: "秋",
+            color = Color.White,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.ExtraBold,
+        )
+    }
+}
 
 /** L1 统计卡：三列等宽 + 1px 分隔线 + 等宽数字。 */
 @Composable

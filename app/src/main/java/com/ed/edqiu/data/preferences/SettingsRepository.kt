@@ -67,7 +67,7 @@ class SettingsRepository(context: Context) {
         safeData.map { ThemeStyle.fromStorage(it[THEME_STYLE]) }
 
     // 2026-10-21：强调色（accentColorFlow/setAccentColor）已随「强调色」设置项一并移除——
-    // 全局固定 iOS 绿（FixedScheme.FIXED_ACCENT），不再可配置，历史存储值自然失效。
+    // 全局固定「月白 · 石墨」对（FixedScheme.FIXED_ACCENT，2026-12-09 素白 v2），不再可配置，历史存储值自然失效。
     // 2026-10-21：描边颜色（glassEdgeColorFlow/setGlassEdgeColor）已随「玻璃描边颜色」
     // 设置项一并移除——描边 seed 层恒取 MaterialTheme.colorScheme.primary。
 
@@ -194,18 +194,20 @@ class SettingsRepository(context: Context) {
     val profileAvatarPathFlow: Flow<String> =
         safeData.map { it[PROFILE_AVATAR].orEmpty() }
 
-    suspend fun setProfileName(name: String) {
-        editSafe { it[PROFILE_NAME] = name.trim().take(24) }
+    suspend fun setProfileName(name: String): Boolean {
+        // 2026-12-09 身份编辑修复：返回写入结果——旧实现经 editSafe 静默吞错，
+        // 写失败时 UI 零反馈、旧值永驻（用户表象 = 「无法修改昵称/ID」）
+        return editSafeChecked { it[PROFILE_NAME] = name.trim().take(24) }
     }
 
-    suspend fun setProfileId(id: String) {
+    suspend fun setProfileId(id: String): Boolean {
         // 去掉误输入的 @ 前缀（显示层统一补 @），限制长度防排版撑爆
-        editSafe { it[PROFILE_ID] = id.trim().trimStart('@').take(24) }
+        return editSafeChecked { it[PROFILE_ID] = id.trim().trimStart('@').take(24) }
     }
 
-    /** 头像路径为空 = 恢复内置默认头像（AvatarStore 换图时负责清理旧文件） */
-    suspend fun setProfileAvatarPath(path: String?) {
-        editSafe { prefs ->
+    /** 头像路径为空 = 恢复内置默认头像（旧文件清理由调用方在写入确认后负责） */
+    suspend fun setProfileAvatarPath(path: String?): Boolean {
+        return editSafeChecked { prefs ->
             if (path.isNullOrBlank()) prefs.remove(PROFILE_AVATAR)
             else prefs[PROFILE_AVATAR] = path
         }
@@ -394,6 +396,21 @@ class SettingsRepository(context: Context) {
                 android.util.Log.w("SettingsRepository", "设置写入失败（忽略）", error)
             }
     }
+
+    /**
+     * 带结果校验的写入（2026-12-09 身份编辑修复）：返回是否成功，失败不静默——
+     * 身份区编辑（昵称/ID/头像路径）是用户可感知的关键写入，必须让调用方有失败反馈的抓手。
+     */
+    private suspend fun editSafeChecked(transform: (androidx.datastore.preferences.core.MutablePreferences) -> Unit): Boolean =
+        try {
+            dataStore.edit(transform)
+            true
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            android.util.Log.w("SettingsRepository", "设置写入失败", error)
+            false
+        }
 
     companion object {
         const val DEFAULT_MONITOR_URI = "xinvox://downloads"
