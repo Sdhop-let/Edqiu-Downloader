@@ -119,6 +119,7 @@ fun Modifier.playerVideoGestures(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val downPos = down.position
+            android.util.Log.d("PlayerGesture", "down pos=$downPos")
             val downRealtime = SystemClock.elapsedRealtime()
             val slop = viewConfiguration.touchSlop
             val width = size.width.toFloat()
@@ -155,8 +156,14 @@ fun Modifier.playerVideoGestures(
                     mode = GMode.Pass
                     continue
                 }
+                // 2026-12-09 单击修复（终极根因）：change 提取必须先于 pressedCount 检查，
+                // 且【绝不能】在 pressedCount==0 时提前 break——单指 tap 的 up 事件
+                // pressedCount==0，原实现直接 break 跳过了下方整个 up 结算块（单击/
+                // 双击/seek commit 永远执行不到 = 死代码），这就是「单击唤不出控制条」
+                // 的真正根因。up 事件现在自然流到结算块（其末尾已有 break 收尾）。
+                val change = event.changes.firstOrNull { it.id == down.id }
+                    ?: event.changes.firstOrNull() ?: continue
                 val pressedCount = event.changes.count { it.pressed }
-                if (pressedCount == 0) break
                 if (pressedCount > 1) {
                     // 多指 → 立即放行（图片缩放等场景）
                     if (speedActive) {
@@ -167,8 +174,6 @@ fun Modifier.playerVideoGestures(
                     mode = GMode.Pass
                     continue
                 }
-                val change = event.changes.firstOrNull { it.id == down.id }
-                    ?: event.changes.firstOrNull() ?: continue
                 val totalDx = change.position.x - downPos.x
                 val totalDy = change.position.y - downPos.y
 
@@ -253,8 +258,17 @@ fun Modifier.playerVideoGestures(
 
                 if (!change.pressed) {
                     // up 结算
+                    android.util.Log.d(
+                        "PlayerGesture",
+                        "up mode=$mode elapsed=${SystemClock.elapsedRealtime() - downRealtime} dx=$totalDx dy=$totalDy consumed=${change.isConsumed}"
+                    )
                     when (mode) {
-                        GMode.Undecided -> {
+                        // 2026-12-09 单击唤条修复：Pass 一并结算单击——原实现 mode=Pass 后
+                        // up 结算不再触发 onSingleTap，而 Pager 等容器在 up 时会 consume
+                        // change（178 行让位逻辑转 Pass），导致视频页单击永远唤不出控制条
+                        //（「点击后控制条不能及时出现」的根因）。单击判定由时长 + 位移双
+                        // 阈值兜底：Pass 场景若为拖拽（位移超 slop）不会误触发。
+                        GMode.Undecided, GMode.Pass -> {
                             val elapsed = SystemClock.elapsedRealtime() - downRealtime
                             if (elapsed < longPressTimeout &&
                                 abs(totalDx) < slop && abs(totalDy) < slop
@@ -268,6 +282,7 @@ fun Modifier.playerVideoGestures(
                                         change.position.x, width
                                     )
                                     hapticTick()
+                                    change.consume()
                                     onDoubleTapSeek(deltaMs)
                                     onFeedback(
                                         PlayerGestureFeedback.OneShot(
@@ -278,6 +293,12 @@ fun Modifier.playerVideoGestures(
                                 } else {
                                     lastTapMs.value = now
                                     hapticTick()
+                                    // 2026-12-09：单击已结算即 consume up——页面手势层与背景
+                                    // clickable（唤出/隐藏控制层）层叠，不 consume 会二次 toggle
+                                    // 把刚弹出的控制条立刻收走（「点击后控制条不能及时出现」的
+                                    // 第二根因：两次翻转净效果为零）
+                                    change.consume()
+                                    android.util.Log.d("PlayerGesture", "singleTap dispatched")
                                     onSingleTap()
                                 }
                             } else {

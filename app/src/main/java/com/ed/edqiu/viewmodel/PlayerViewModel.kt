@@ -121,6 +121,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             flushPendingProgress()
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && !autoContinueEnabled) {
                 obtainPlayer().pause()
+                // 乐观更新（2026-12-09）：不依赖异步回调，状态投影即时落位
+                _playerState.update { it.copy(isPlaying = false) }
             }
         }
 
@@ -449,6 +451,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (exoPlayer.playWhenReady) exoPlayer.pause()
             _playerState.update {
                 it.copy(
+                    isPlaying = false,
                     currentVideo = findEntity(filePath),
                     isReady = true,
                     hasFirstFrame = false
@@ -864,16 +867,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     /** 起播（PlayerScreen 封面飞入到位后调用；动画期间只预载不出声）。 */
     fun play() {
-        if (!playerReleased) exoPlayer.play()
+        if (!playerReleased) {
+            exoPlayer.play()
+            // 乐观更新（2026-12-09）：不等 onIsPlayingChanged 异步回调，UI 状态即时切换
+            _playerState.update { it.copy(isPlaying = exoPlayer.isPlaying) }
+        }
     }
 
     fun pauseVideo() {
-        if (!playerReleased) exoPlayer.pause()
+        if (!playerReleased) {
+            exoPlayer.pause()
+            _playerState.update { it.copy(isPlaying = exoPlayer.isPlaying) }
+        }
     }
 
     fun togglePlayPause() {
         val exoPlayer = obtainPlayer()
         if (exoPlayer.playWhenReady) exoPlayer.pause() else exoPlayer.play()
+        // 2026-12-09 点击延迟修复：乐观更新——ExoPlayer 的 onIsPlayingChanged 回调
+        // 依赖内部 doSomeWork 工作周期异步触发（最长可拖数百毫秒），UI 播放/暂停
+        // 图标与状态组件因此「点击后不能及时出现」；playWhenReady 读取同步准确，
+        // 此处立即写入新值，后续回调覆盖同值幂等，无竞态。
+        _playerState.update { it.copy(isPlaying = exoPlayer.isPlaying) }
     }
 
     fun seekTo(progress: Float) {

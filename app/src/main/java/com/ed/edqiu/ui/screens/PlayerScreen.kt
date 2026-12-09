@@ -1427,42 +1427,9 @@ fun PlayerScreen(
                             onShare = { current?.let { shareMedia(context, it, notify) } },
                             onDelete = { current?.let { pendingDelete = it } }
                         )
-                        // 底部中央：暂停/播放圆钮（X 风，64dp 半透明黑底 + 双竖条 Canvas）
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .padding(bottom = 10.dp)
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x66000000))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) { playerViewModel.togglePlayPause() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (state.isPlaying) {
-                                androidx.compose.foundation.Canvas(Modifier.size(22.dp, 24.dp)) {
-                                    val w = size.width
-                                    val barW = w * 0.28f
-                                    val h = size.height
-                                    drawRoundRect(
-                                        color = Color.White,
-                                        topLeft = androidx.compose.ui.geometry.Offset(0f, 0f),
-                                        size = androidx.compose.ui.geometry.Size(barW, h),
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
-                                    )
-                                    drawRoundRect(
-                                        color = Color.White,
-                                        topLeft = androidx.compose.ui.geometry.Offset(w - barW, 0f),
-                                        size = androidx.compose.ui.geometry.Size(barW, h),
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
-                                    )
-                                }
-                            } else {
-                                Text(text = "▶", color = Color.White, fontSize = 26.sp)
-                            }
-                        }
+                        // 2026-12-09 用户定案：底部中央 64dp 暂停/播放大圆钮删除——
+                        // 播放/暂停入口保留在底部玻璃控制条中央圆钮（GlassPlayerControls），
+                        // 画面区不再悬浮大钮遮挡内容；双击/单击手势照旧切控制条。
                         GlassPlayerControls(
                             progress = progress,
                             positionText = formatDuration(position),

@@ -139,7 +139,7 @@ class MediaLibraryGroupingTest {
 
     @Test
     fun privacyRevealRequiresThreeSecondStationaryHoldAndResetsOnRelease() {
-        assertEquals(3_000L, PRIVACY_REVEAL_HOLD_DURATION_MS)
+        assertEquals(500L, PRIVACY_REVEAL_HOLD_DURATION_MS)
         assertFalse(shouldRevealAfterPrivacyHold(holdTimedOut = false, gestureCancelled = false, releasedBeforeThreshold = true))
         assertTrue(shouldRevealAfterPrivacyHold(holdTimedOut = true, gestureCancelled = false, releasedBeforeThreshold = false))
         assertFalse(shouldRevealAfterPrivacyHold(holdTimedOut = true, gestureCancelled = true, releasedBeforeThreshold = false))

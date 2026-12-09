@@ -484,6 +484,11 @@ fun ListScreen(
             onDelete = {
                 vm.delete(link.tweetId)
                 longPressedLink = null
+            },
+            // 2026-12-09 隐私长按修复：长按 → 菜单 → 多选，隐私模式下长按进入多选的路径
+            onMultiSelect = {
+                vm.toggleSelectionMode()
+                longPressedLink = null
             }
         )
     }
@@ -1228,7 +1233,7 @@ private fun BatchProgressCapsule(total: Int, remaining: Int, currentProgress: In
         CircularProgressIndicator(
             modifier = Modifier.size(16.dp),
             strokeWidth = 2.dp,
-            color = Color(0xFF8FB6FF)
+            color = Color(0xFFC7C7CC)
         )
         Spacer(Modifier.size(9.dp))
         Text(
@@ -1352,8 +1357,13 @@ private fun LinkActionDialog(
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
     onDownload: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onMultiSelect: (() -> Unit)? = null
 ) {
+    // 2026-12-09 隐私长按修复：隐私模式下弹菜单脱敏——作者与文案用占位替换
+    //（原先「隐私禁弹菜单」的设计导致长按完全无响应；脱敏后菜单动作可用且不泄露内容），
+    // 并新增「多选」入口（onMultiSelect），长按 → 菜单 → 多选全链路打通。
+    val privacyActive = com.ed.edqiu.ui.privacy.LocalPrivacyBlur.current
     val statusText = when (link.status) {
         LinkStatus.PENDING -> "未下载"
         LinkStatus.DOWNLOADED -> "已下载"
@@ -1362,11 +1372,19 @@ private fun LinkActionDialog(
     }
     SmoothAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(link.authorName ?: link.authorId ?: "未知作者") },
+        title = { Text(if (privacyActive) "隐藏条目" else (link.authorName ?: link.authorId ?: "未知作者")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(statusText, color = com.ed.edqiu.ui.theme.statusColor(link.status), fontWeight = FontWeight.Medium)
-                Text(link.caption ?: link.rawUrl, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                if (privacyActive) {
+                    Text(
+                        "内容已隐藏——按住卡片可临时查看",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(link.caption ?: link.rawUrl, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                }
             }
         },
         confirmButton = {
@@ -1375,6 +1393,9 @@ private fun LinkActionDialog(
                 // 推文已不存在：无意义再下载，隐藏下载按钮，只留复制/删除
                 if (link.status != LinkStatus.DELETED) {
                     TextButton(onClick = onDownload) { Text(if (link.status == LinkStatus.FAILED) "重试" else "下载") }
+                }
+                if (onMultiSelect != null) {
+                    TextButton(onClick = onMultiSelect) { Text("多选") }
                 }
                 TextButton(onClick = onDelete) { Text("删除") }
             }

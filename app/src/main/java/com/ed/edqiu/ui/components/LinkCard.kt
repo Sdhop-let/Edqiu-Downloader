@@ -61,7 +61,8 @@ import com.ed.edqiu.ui.privacy.LocalPrivacyBlur
 import com.ed.edqiu.ui.privacy.PrivacyBlurBox
 import com.ed.edqiu.ui.privacy.PrivacyText
 import com.ed.edqiu.data.model.SavedLink
-import com.ed.edqiu.ui.components.ContentSurface
+import com.ed.edqiu.ui.components.GlassSurface
+import com.ed.edqiu.ui.components.GlassTier
 import com.ed.edqiu.ui.theme.statusColor
 import com.ed.edqiu.ui.util.formatRelativeTime
 
@@ -120,7 +121,10 @@ fun LinkCard(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 1100f),
         label = "linkCardPress"
     )
-    // 隐私模式手势：按住显示（reveal）+ 点击；隐私下长按不弹菜单（避免菜单泄露链接）。
+    // 隐私模式手势（2026-12-09 二次定案）：按住 0.5 秒直接揭示内容（松手复位打码）+ 短按点击。
+    // 长按弹「隐藏条目」脱敏菜单的设计已移除——用户实测反馈菜单是干扰（长按意图就是看内容，
+    // 按住时长落在菜单区间反而弹出无用弹窗）；多选入口收敛为顶栏「多选」按钮。
+    // onLongPress 参数不传：隐私分支松手一律按短按处理。
     // 非隐私模式：点击 + 长按弹菜单，保持原行为。
     val gestureModifier = if (privacyActive) {
         Modifier.privacyRevealGesture(
@@ -137,7 +141,15 @@ fun LinkCard(
             onLongClick = onLongClick
         )
     }
-    ContentSurface(
+    // 2026-12-09 材质统一（方案 A 用户拍板）：收件箱卡片泛白修复。
+    // 旧壳 ContentSurface = 不透明 surfaceContainerLow（浅色 #F7F7FA 实底），
+    // 在壁纸舞台上与统计卡/搜索栏/筛选胶囊的 GlassSurface 玻璃语言割裂成"死白块"。
+    // 现迁回 GlassSurface L2——与统计总览卡（信息密集组件先例，ListScreen
+    // InboxOverviewCard）同材质同层级：浅色 bgAlpha 0.38 + 0.12 白衬底保证文字
+    // 可读性，深色走 DarkGlassBase；真折射/磨砂/边缘光自动跟随全局玻璃三滑块。
+    // 按压缩放/选中态淡底/隐私模糊/状态 pill 全部保留，仅换壳。
+    GlassSurface(
+        tier = GlassTier.L2,
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .fillMaxWidth()

@@ -1,6 +1,7 @@
 package com.ed.edqiu.ui.privacy
 
 import android.os.Build
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -50,8 +51,13 @@ val LocalPrivacyBlur = androidx.compose.runtime.staticCompositionLocalOf { false
  *  是 GlassSurface 磨砂路径验证过的安全结构（2026-10-22「ColorOS 禁 blur」已证伪）。 */
 private val PrivacyBlurRadius = 28.dp
 
-/** A privacy reveal requires a continuous, stationary three-second press. */
-const val PRIVACY_REVEAL_HOLD_DURATION_MS = 3_000L
+/** A privacy reveal requires a continuous, stationary hold（2026-12-09 二次定案：1.5s → 0.5s——
+ *  用户实测反馈长按意图就是「直接看内容」，按住时长普遍 <1.5s，超时前松手只会触发别的判定形成干扰；
+ *  0.5s = 刻意按住（误触轻点 <0.3s 不触发），松手立即复位打码，防偷看威胁模型不变）。 */
+const val PRIVACY_REVEAL_HOLD_DURATION_MS = 500L
+
+/** 手势取消/判定诊断日志 tag（release 也可抓，排查「真人不触发」类问题）。 */
+private const val TAG = "PrivacyGate"
 
 /** Pure policy seam for short press, cancelled drag, and completed hold behavior. */
 internal fun shouldRevealAfterPrivacyHold(
@@ -68,9 +74,14 @@ fun Modifier.privacyBlur(enabled: Boolean): Modifier =
     } else this
 
 /**
- * 整卡/详情共用：持续按住 3 秒才显示，松手、滚动接管或离开立即复位。
+ * 整卡/详情共用：持续按住 1.5 秒才显示，松手、滚动接管或离开立即复位。
  * 使用指针事件作用域的超时，同时监听松手/取消；null 取消不能当成超时显示。
  * 有 onTap 时接管整卡短按，无 onTap 时保留子控件点击与父级滚动。
+ *
+ * 2026-12-09 隐私长按修复：新增 [onLongPress] 分级——按住时长 ≥ 系统长按阈值
+ * （未到揭示阈值）松手 = 长按（弹脱敏动作菜单/进多选），< 阈值松手 = 短按点击。
+ * 原先隐私模式长按被完全禁用（防菜单泄露），现菜单脱敏后恢复响应；
+ * 揭示 hold 与长按共用同一按压，松手时按时长分级判定，互不打断。
  */
 @Composable
 fun Modifier.privacyRevealGesture(
@@ -78,45 +89,73 @@ fun Modifier.privacyRevealGesture(
     gestureKey: Any?,
     onRevealChange: (Boolean) -> Unit,
     onTap: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
 ): Modifier {
     val currentOnRevealChange by rememberUpdatedState(onRevealChange)
     val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
     return this.pointerInput(enabled, gestureKey) {
         try {
             if (!enabled) return@pointerInput
             val gestureBounds = size
-            val touchSlop = viewConfiguration.touchSlop
+            // 2026-12-09 真人手势鲁棒性：slop ×2 —— 真人按住存在 1-3px 微颤积累，
+            // 原生 touchSlop(~8dp) 下偶发误取消；滚动接管不受影响（scrollable 在
+            // 原生 slop 处即 consume change → 下方 isConsumed 分支先抓住）
+            val holdSlop = viewConfiguration.touchSlop * 2f
             awaitEachGesture {
-                // 隐私揭示观察同一指针；按住期间超过 touch slop、滚动接管或第二指加入均取消。
+                // 隐私揭示观察同一指针；按住期间超过 holdSlop、滚动接管或「卡片内第二指」加入均取消。
                 val down = awaitFirstDown(
                     requireUnconsumed = false,
                     pass = if (currentOnTap != null) PointerEventPass.Main else PointerEventPass.Initial,
                 )
                 if (currentOnTap != null) down.consume()
+                val downMs = System.currentTimeMillis()
+                // 卡片本地坐标边界判定（第二指过滤 + 主指出界取消共用）
+                fun isInsideBounds(c: PointerInputChange): Boolean =
+                    c.position.x >= 0f && c.position.y >= 0f &&
+                        c.position.x <= gestureBounds.width.toFloat() &&
+                        c.position.y <= gestureBounds.height.toFloat()
                 try {
                     var gestureCancelled = false
                     var releasedBeforeThreshold = false
                     var upChange: PointerInputChange? = null
+                    var cancelReason = ""
                     val holdTimedOut = withTimeoutOrNull(PRIVACY_REVEAL_HOLD_DURATION_MS) {
                         while (!gestureCancelled && !releasedBeforeThreshold) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id }
                             when {
-                                change == null -> gestureCancelled = true
+                                change == null -> {
+                                    gestureCancelled = true; cancelReason = "pointer-lost"
+                                }
                                 !change.pressed -> {
                                     upChange = change
                                     releasedBeforeThreshold = !change.isConsumed
                                     gestureCancelled = change.isConsumed
+                                    cancelReason = "up-consumed"
                                 }
-                                event.changes.any { it.id != down.id && it.pressed } -> gestureCancelled = true
-                                change.isConsumed -> gestureCancelled = true
-                                (change.position - down.position).getDistance() > touchSlop -> gestureCancelled = true
-                                change.position.x < 0f || change.position.y < 0f ||
-                                    change.position.x > gestureBounds.width.toFloat() || change.position.y > gestureBounds.height.toFloat() ->
-                                    gestureCancelled = true
+                                // 2026-12-09：第二指仅在其触点也落在本卡片 bounds 内才算
+                                // 「卡片上的双指」取消——真人单手操作时掌缘/指腹贴到屏幕
+                                // 其他位置（触点在卡片外）不再误杀长按与揭示（adb 单指注入
+                                // 永远触发不了这条分支，这正是「真人不触发而 adb 正常」的主因）
+                                event.changes.any { it.id != down.id && it.pressed && isInsideBounds(it) } -> {
+                                    gestureCancelled = true; cancelReason = "second-finger-inside"
+                                }
+                                change.isConsumed -> {
+                                    gestureCancelled = true; cancelReason = "change-consumed(scroll)"
+                                }
+                                (change.position - down.position).getDistance() > holdSlop -> {
+                                    gestureCancelled = true; cancelReason = "slop-exceeded"
+                                }
+                                !isInsideBounds(change) -> {
+                                    gestureCancelled = true; cancelReason = "out-of-bounds"
+                                }
                             }
                         }
                     } == null
+                    if (gestureCancelled && cancelReason != "up-consumed") {
+                        Log.d(TAG, "hold cancelled: reason=$cancelReason holdMs=${System.currentTimeMillis() - downMs}")
+                    }
 
                     val reveal = shouldRevealAfterPrivacyHold(
                         holdTimedOut = holdTimedOut,
@@ -131,19 +170,26 @@ fun Modifier.privacyRevealGesture(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id }
                             val cancelReveal = change == null || !change.pressed || change.isConsumed ||
-                                event.changes.any { it.id != down.id && it.pressed } ||
-                                (change != null && (change.position - down.position).getDistance() > touchSlop) ||
-                                (change != null && (change.position.x < 0f || change.position.y < 0f ||
-                                    change.position.x > gestureBounds.width.toFloat() || change.position.y > gestureBounds.height.toFloat()))
+                                event.changes.any { it.id != down.id && it.pressed && isInsideBounds(it) } ||
+                                (change != null && (change.position - down.position).getDistance() > holdSlop) ||
+                                (change != null && !isInsideBounds(change))
                             if (cancelReveal) {
                                 if (change != null && !change.pressed) change.consume()
                                 break
                             }
                         }
-                    } else if (releasedBeforeThreshold && !gestureCancelled && currentOnTap != null) {
-                        // Short taps keep their existing click behavior; they never reveal the media.
-                        upChange?.consume()
-                        currentOnTap?.invoke()
+                    } else if (releasedBeforeThreshold && !gestureCancelled) {
+                        // 松手分级判定（2026-12-09）：长按（≥系统阈值且有 onLongPress）→ 长按回调；
+                        // 否则短按 → onTap（接管模式下）。未接管且无长按回调（PrivacyGateBox）
+                        // 保持旧行为：不 consume、不回调，up 事件交还子内容。
+                        val holdMs = System.currentTimeMillis() - downMs
+                        val longPress = holdMs >= PRIVACY_REVEAL_HOLD_DURATION_MS && currentOnLongPress != null
+                        Log.d(TAG, "released: holdMs=$holdMs longPress=$longPress tap=${currentOnTap != null}")
+                        if (currentOnTap != null || longPress) upChange?.consume()
+                        when {
+                            longPress -> currentOnLongPress?.invoke()
+                            currentOnTap != null -> currentOnTap?.invoke()
+                        }
                     }
                 } finally {
                     // Release, movement, scroll takeover, pointer-input cancellation, or leaving hides again.
