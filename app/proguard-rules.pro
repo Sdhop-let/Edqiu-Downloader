@@ -108,3 +108,12 @@
 # Parcelable CREATOR（默认规则已含，显式兜底）
 -keepclassmembers class * implements android.os.Parcelable { public static final ** CREATOR; }
 # ContentProvider/Service/Receiver 由 manifest 引用，AGP 自动 keep；不额外收窄。
+
+# ---------------- commons-compress（youtubedl-android ZipUtils 解压链）----------------
+# 2026-12-09 E-0.5.2 实测闪退根因之一：ExtraFieldUtils.<clinit> 反射实例化
+# ZipExtraField 实现类并做 concrete 校验（"class X is not a concrete class"），
+# R8 横向类合并把实现类并入抽象类后反射即炸——FFmpeg.init 启动链首当其冲。
+# ffmpeg AAR 已移除，但 YoutubeDL.init 的 yt-dlp 载荷解压仍走同一 ZipUtils
+# （新装设备无版本标记必然触发解压），此规则保命，宁多勿缺：
+-keep class org.apache.commons.compress.** { *; }
+-dontwarn org.apache.commons.compress.**

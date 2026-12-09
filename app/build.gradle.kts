@@ -207,38 +207,15 @@ androidComponents {
     }
 }
 
-// ---- 2026-11-28 16KB 内存页兼容（P0）：构建期载荷后处理 + ELF 对齐扫描门禁 ----
-// 背景：youtubedl-android 0.18.1 的 ffmpeg zip 载荷（libffmpeg.zip.so）内 5 个 libwebp 系
-// 库仍为 4KB 页对齐（上游 issue yausername/youtubedl-android#365，libavcodec 的 DT_NEEDED
-// 直接依赖 libwebpmux/libwebp，不可删除只能替换）。tools/fix_ffmpeg_webp16k.py 在
-// mergeXxxNativeLibs 之后、stripXxxDebugSymbols 之前，把中间产物里载荷内 5 个库替换为
-// tools/webp16k/arm64-v8a/ 下 16KB 对齐的同 SONAME 重链库（导出符号面 100% 对等）。
-// tools/scan_elf_alignment.py 在 assemble 之后扫描 APK 内全部 ELF（含嵌套 zip 递归），
+// ---- 2026-11-28 16KB 内存页兼容（P0）：ELF 对齐扫描门禁 ----
+// 2026-12-09 FFmpeg 全量移除（用户定案「软件内不需要 ffmpeg」）：youtubedl-android ffmpeg
+// AAR 与 libffmpeg.zip.so 载荷不再进包，原 fixFfmpegWebp16k 后处理任务链随之下线
+// （上游 issue yausername/youtubedl-android#365 的 webp 4KB 对齐问题随载荷一起消失）。
+// scan_elf_alignment.py 门禁保留：assemble 之后扫描 APK 内全部剩余 ELF（media3/x86_64 逃生口等），
 // 任一 p_align < 0x4000 即 fail build，防止回归。
 // 注意：task 挂点与 AGP 9.5.1 中间产物路径按 5f18ab7 实测目录
 // （merged_native_libs/<variant>/merge<V>NativeLibs/out）接线，主控统一验证。
-val ffmpegWebp16kFixScript = rootProject.file("tools/fix_ffmpeg_webp16k.py")
 val elfScanScript = rootProject.file("tools/scan_elf_alignment.py")
-
-fun createWebp16kFixTask(variant: String): TaskProvider<Exec> =
-    tasks.register<Exec>("fixFfmpegWebp16k${variant.replaceFirstChar { it.uppercase() }}") {
-        group = "16kb-compat"
-        description = "Replace 4KB-aligned libwebp* libs inside libffmpeg.zip.so ($variant)"
-        // mergeXxxNativeLibs 产出 merged_native_libs/<variant>/merge<V>NativeLibs/out
-        // ⚠ variant 子目录与 APK 目录为全小写（AGP 约定，2026-11-29 CI 实证：
-        //   大写路径在 Windows 大小写不敏感被掩盖，Ubuntu 上 fix 静默 no-op + scan 找不到文件）
-        dependsOn("merge${variant.replaceFirstChar { it.uppercase() }}NativeLibs")
-        val variantLower = variant.lowercase()
-        commandLine(
-            "python",
-            ffmpegWebp16kFixScript.absolutePath,
-            layout.buildDirectory
-                .dir("intermediates/merged_native_libs/$variantLower/merge${variant.replaceFirstChar { it.uppercase() }}NativeLibs/out")
-                .get()
-                .asFile.absolutePath
-        )
-        outputs.upToDateWhen { false }
-    }
 
 fun createElfScanTask(variant: String): TaskProvider<Exec> =
     tasks.register<Exec>("scanElfAlignment${variant.replaceFirstChar { it.uppercase() }}") {
@@ -259,12 +236,7 @@ fun createElfScanTask(variant: String): TaskProvider<Exec> =
 
 listOf("debug", "release").forEach { variant ->
     val cap = variant.replaceFirstChar { it.uppercase() }
-    val fixTask = createWebp16kFixTask(cap)
     val scanTask = createElfScanTask(cap)
-    // fix 必须跑在 strip（strip 的输入即 fix 修改的 merged 产物）之前
-    tasks.matching { it.name == "strip${cap}DebugSymbols" }.configureEach {
-        dependsOn(fixTask)
-    }
     // scan 在 assemble 完成后作为 finalizer 执行（不合规直接 fail build）
     tasks.matching { it.name == "assemble$cap" }.configureEach {
         finalizedBy(scanTask)
@@ -280,7 +252,11 @@ dependencies {
     // BOM 2025 起移除了 material-icons-*（icons 库停更），必须显式版本
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
-    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    // 2026-12-09 ffmpeg AAR 移除（用户定案「软件内不需要 ffmpeg」）：
+    // X 视频直连 mp4 + muxed m3u8 走 yt-dlp native 分片合并均无需 ffmpeg；
+    // 唯一消费者 HLS 高画质升级（MediaQualityUpgrader）已有降级与失败预算路径。
+    // 附带收益：libffmpeg.zip.so 载荷（112 ELF）与上游 #365 webp 4KB 对齐问题整体退场，
+    // APK 预计瘦身约 25MB，16KB 内存页设备兼容问题不再存在。
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")

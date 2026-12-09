@@ -522,13 +522,11 @@ object MediaQualityUpgrader {
         entity: DownloadHistoryEntity,
         tweetId: String
     ): UpgradeResult {
-        // 2026-10：16KB 内存页设备 ffmpeg 不可用（libwebp* 未适配），HLS 升级整体跳过
-        val app = context.applicationContext as? com.ed.edqiu.TwitterDownloaderApp
-        if (app?.is16kPageDevice == true) {
-            _uiState.value = _uiState.value.copy(running = false, message = "16KB 内存页机型暂不支持 HLS 高画质升级（ffmpeg 依赖未适配）")
-            Log.w(TAG, "skip HLS upgrade on 16KB-page device")
-            return UpgradeResult.FAILED
-        }
+        // 2026-12-09：ffmpeg 已按用户定案整体移除，「HLS 分片下载 + ffmpeg 合并」升级链
+        // 失去唯一依赖，全机型跳过该路径（X 视频/直连下载不受影响，native HLS 无需 ffmpeg）
+        _uiState.value = _uiState.value.copy(running = false, message = "HLS 高画质升级已下线（ffmpeg 已移除）")
+        Log.w(TAG, "skip HLS upgrade: ffmpeg removed from app")
+        return UpgradeResult.FAILED
         val proxyUrl = com.ed.edqiu.data.preferences.ProxyPreferences(context)
             .getProxySettings().toProxyUrl()
         val cookiePreferences = com.ed.edqiu.data.preferences.CookiePreferences(context)
