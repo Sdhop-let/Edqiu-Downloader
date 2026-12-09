@@ -116,6 +116,23 @@ jobs:
           disable-animations: true
           script: ./gradlew :app:connectedDebugAndroidTest -PemulatorAbi=x86_64 --no-daemon
 
+      - name: Capture emulator diagnostics on failure
+        if: failure()
+        run: |
+          adb devices -l || true
+          adb logcat -d -t 4000 > emulator-logcat.txt || true
+
+      - name: Upload instrumented-test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instrumented-test-reports
+          path: |
+            app/build/reports/androidTests/connected/
+            app/build/outputs/androidTest-results/connected/
+            emulator-logcat.txt
+          if-no-files-found: ignore
+
   lint:
     name: Lint (debug variant)
     runs-on: ubuntu-latest
