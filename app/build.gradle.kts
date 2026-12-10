@@ -84,10 +84,10 @@ android {
         // AES-256-GCM 加密备份、R8 首开（体积 -48%）、云控 minVersionCode 强制更新 + bearer 加密
         // 2026-11-29 E-0.1.4：云控策略面板 cloud_config.json（forceUpdate 开关/门槛/文案 + flags）
         // + 云控触达修复（gh-proxy 镜像回退，无代理用户可达）+ 强更文案动态化
-        // 2026-12-04 E-0.5.2：FCM 作者云控失效通知（负载只含 revision，实际配置仍经 GitHub 校验拉取）。
-        // FCM Firebase client IDs 由 Release workflow 的仓库 Variables 注入；缺配置时本地构建回退轮询。
-        versionCode = 107
-        versionName = "E-0.5.2"
+        // 2026-12-10 E-0.5.3：液态玻璃减厚减白 + 果冻动效 + LiquidTabBar 折射镜片重构 +
+        // 玻璃亮度锚定 + 文字随壁纸自适应 + DynamicSwitch 重写 + 页面层玻璃/果冻适配。
+        versionCode = 108
+        versionName = "E-0.5.3"
 
         // 2026-09-15：只保留 arm64-v8a（Android 16/17 手机端均为 arm64），APK 从 225.9MB 降至约 80MB；
         // ffmpeg/yt-dlp 功能完整保留，x86 系模拟器不再支持

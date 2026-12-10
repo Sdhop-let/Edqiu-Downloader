@@ -1,8 +1,20 @@
 # 更新日志
 
-Edqiu 的发布历史，倒序排列（最新在上）。当前正式 Release 为 E-0.5.1/versionCode 106；E-0.5.2/versionCode 107 为 FCM 作者通知候选版。
+Edqiu 的发布历史，倒序排列（最新在上）。当前正式 Release 为 E-0.5.3/versionCode 108。
 
-> **当前正式版本**：E-0.5.1（versionCode 106），已发布到 GitHub Releases。**候选版本** E-0.5.2 需通过 FCM/OIDC 及设备投递验收后才可正式打 tag。
+> **当前正式版本**：E-0.5.3（versionCode 108），已发布到 GitHub Releases。上一正式版本 E-0.5.1（versionCode 106）。
+
+## E-0.5.3 · 2026-12-10（已发布）
+
+**液态玻璃减厚减白 + 果冻动效 + LiquidTabBar 折射镜片重构 + 玻璃亮度锚定 + 文字随壁纸自适应**（versionCode 108）
+
+- 液态玻璃减厚减白，让壁纸/背景色域透出：GlassSurface 白衬底 +0.12→+0.06、tint 0.34→0.28、表面光 0.7→0.55、磨砂 8+28f→8+12f；MediaGlass 深底 60%→50%；CapsuleFeedback 深底 92%→60%、投影 14→10dp。
+- 全局果冻动效：Pressable 统一 jellyPressScale（scaleX 横向鼓起 / scaleY 纵向压缩）；CapsuleFeedback 入场果冻回弹并接入 reduceMotion。
+- LiquidTabBar 底栏重构：透明外壳 + 选中胶囊 → 半透明折射玻璃壳 + 选中项独立镜片（backdrop 真折射），并修复 highlight+shadow 同时关闭导致的底栏消失回归。
+- 玻璃亮度锚定 + 文字随壁纸自适应：壁纸降采样采样亮度，磨砂强度与文字色按壁纸明暗自适应，解决亮壁纸上卡片泛白 + 小字对比度偏低。
+- DynamicSwitch 重写：自实现玻璃轨道 + 弹性滑块 + ☾/✦ 图标切换 + 外圈辉光，兑现果冻注释承诺并清死代码。
+- 页面层玻璃/果冻适配：设置页更新日志框、下载方式行、作者页返回键、播放器菜单/复制帖 ID 统一接入 GlassSurface + pressableNoRipple。
+- 回归验证：compileDebugKotlin + kspDebugKotlin 通过；真机 PLK110 arm64 底栏/玻璃/文字可读性验证无崩溃。
 
 ## E-0.5.2 · 2026-12-04（候选，待验收）
 
@@ -42,6 +54,7 @@ Edqiu 的发布历史，倒序排列（最新在上）。当前正式 Release �
 
 | 版本 | 日期 | 主题 |
 |---|---|---|
+| [E-0.5.3](https://github.com/Sdhop-let/Edqiu-Downloader/releases/tag/vE-0.5.3) | 2026-12-10 | 液态玻璃减厚减白 + 果冻动效 + LiquidTabBar 折射镜片 + 玻璃亮度锚定 + 文字随壁纸自适应 |
 | E-0.5.2（候选） | 2026-12-04 | GitHub OIDC → FCM 作者云控实时失效通知客户端；GHA/设备验收中 |
 | E-0.5.2（候选，未发布） | 2026-12-04 | GitHub OIDC→FCM 作者云控失效通知客户端（验收中） |
 | [E-0.5.1](https://github.com/Sdhop-let/Edqiu-Downloader/releases/tag/vE-0.5.1) | 2026-12-04 | 首个具体 flags 消费者 + 云控短 TTL/手动刷新 + 下载/媒体库/隐私/COUI/WebDAV 优化 |
