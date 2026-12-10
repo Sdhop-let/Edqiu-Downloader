@@ -5,11 +5,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
@@ -121,3 +123,30 @@ object WallpaperProvider {
         }
     }
 }
+
+/**
+ * 壁纸平均亮度采样（2026-12-10 玻璃锚定 + 文字自适应共用）。
+ *
+ * 降采样到 sampleSize×sampleSize 求 Rec.709 亮度均值，一张大图压成几十像素，
+ * 毫秒级完成；仅在「壁纸 Bitmap 引用变化」时由 [GlassBackground] 的 remember 触发一次，
+ * 不随滚动/动画逐帧重算。
+ *
+ * @return 0=纯黑 1=纯白；采样失败返回 0.5 中性值。
+ */
+fun ImageBitmap.sampleAverageLuminance(sampleSize: Int = 8): Float =
+    runCatching {
+        val bmp = asAndroidBitmap()
+        val sampleDimension = sampleSize.coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(bmp, sampleDimension, sampleDimension, true)
+        try {
+            val pixels = IntArray(sampleDimension * sampleDimension)
+            scaled.getPixels(pixels, 0, sampleDimension, 0, 0, sampleDimension, sampleDimension)
+            var sum = 0f
+            for (pixel in pixels) {
+                sum += android.graphics.Color.luminance(pixel)
+            }
+            sum / pixels.size
+        } finally {
+            if (scaled !== bmp) scaled.recycle()
+        }
+    }.getOrDefault(0.5f)

@@ -25,7 +25,7 @@ object ThemeEffects {
     /** 玻璃透明度 0-1（0=实、1=透）：真玻璃表面色 alpha、卡片底色、普通面板 alpha。 */
     val GlassTransparency = staticCompositionLocalOf { 0.6f }
 
-    /** 磨砂强度 0-1：真玻璃 blur（4-20dp）、卡片磨砂雾感、背景柔化半径。 */
+    /** 磨砂强度 0-1：真玻璃 blur（4-18dp）、卡片磨砂雾感、背景柔化半径。 */
     val GlassFrostStrength = staticCompositionLocalOf { 0.6f }
 
     /** 折射强度 0-1：真玻璃边缘 lens 位移 0.2x-1.6x（仅液态玻璃模式生效）。 */
@@ -33,6 +33,13 @@ object ThemeEffects {
 
     /** 液态玻璃全局开关。true = 真折射玻璃质感；false = 普通哑光面板（透明度/磨砂仍可调）。 */
     val LiquidGlassEnabled = staticCompositionLocalOf { true }
+
+    /**
+     * 壁纸平均亮度 0-1（0=纯黑 1=纯白，默认 0.5 中性）。
+     * 由 GlassBackground 采样注入（仅壁纸变更时重算），供玻璃锚定
+     * [com.ed.edqiu.ui.components.GlassSurface] 与文字颜色自适应共用。
+     */
+    val WallpaperLuminance = staticCompositionLocalOf { 0.5f }
 
     /**
      * 应用内「减少动态效果」开关（阶段 7 无障碍，默认 false）。
