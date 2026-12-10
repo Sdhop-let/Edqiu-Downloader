@@ -36,9 +36,8 @@ private fun hapticConstant(level: Int): Int = when (level) {
  * 无感按压（2026-09-14 建立，2026-10-10 增强触摸缩放）：
  * 1. 去掉默认 ripple（未裁剪元素上会显示黑色透明长方形框）；
  * 2. 点击时按 [LocalHapticStrength] 档位给一次震动 —— "摸得到"的按压确认，iOS 手感；
- * 3. **按压缩放反馈（2026-10-10 全局动画统一）**：按下时 1.0 → 0.97 轻缩放、
- *    松开平滑恢复——spring 低刚度无机械弹跳，动画期间可再次接收交互，
- *    符合总指令 §6.1（基础按压反馈 100-180ms 量级）。缩放纯 graphicsLayer，
+ * 3. **果冻按压反馈**：按下时横向轻鼓起、纵向压缩，松手由 spring 轻弹回位；
+ *    动画期间可再次接收交互。缩放纯 graphicsLayer，
  *    不触发重组；ReduceMotion 开启时自动退化为纯震动。
  *
  * 适用：设置行、菜单行、筛选 chip、卡片等高频点击的行级元素。
@@ -53,20 +52,10 @@ fun Modifier.pressableNoRipple(
     val view = LocalView.current
     val strength = LocalHapticStrength.current
     val interactionSource = remember { MutableInteractionSource() }
-    val reduceMotion = rememberReduceMotion()
-
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && scaleOnPress && !reduceMotion) 0.97f else 1f,
-        animationSpec = Motion.pressed(),
-        label = "pressable_scale"
-    )
 
     this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
+        .jellyPressScale(pressed && scaleOnPress)
         .clickable(
             interactionSource = interactionSource,
             indication = null,
@@ -77,4 +66,25 @@ fun Modifier.pressableNoRipple(
             }
             onClick()
         }
+}
+
+/** Applies the shared soft squash-and-stretch response to any press interaction. */
+fun Modifier.jellyPressScale(pressed: Boolean): Modifier = composed {
+    val reduceMotion = rememberReduceMotion()
+    val pressEnabled = pressed && !reduceMotion
+    val squashScaleX by animateFloatAsState(
+        targetValue = if (pressEnabled) 1.018f else 1f,
+        animationSpec = Motion.pressed(),
+        label = "jelly_press_scale_x"
+    )
+    val squashScaleY by animateFloatAsState(
+        targetValue = if (pressEnabled) 0.955f else 1f,
+        animationSpec = Motion.pressed(),
+        label = "jelly_press_scale_y"
+    )
+
+    this.graphicsLayer {
+        scaleX = squashScaleX
+        scaleY = squashScaleY
+    }
 }

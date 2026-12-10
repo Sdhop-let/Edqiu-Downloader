@@ -48,11 +48,14 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ed.edqiu.ui.theme.ThemeEffects
 import com.ed.edqiu.ui.util.pressableNoRipple
+import com.ed.edqiu.ui.util.rememberReduceMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,12 +69,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * 自动消失 —— 对齐 iOS 底部 capsule HUD 的轻量反馈语言。
  *
  * 视觉：
- * - 深色玻璃底（#1A1D21 @ 92%），浅/暗主题下都保持清晰对比（沿用 Snackbar 固定深色决策）
+ * - 半透深色玻璃底，在浅/暗主题下保持文字对比并透出背景细节
  * - 顶部窄镜面高光 + 内描边（Liquid 玻璃语言，与 GlassSurface 同源但为深色变体）
  * - 图标圈：SUCCESS = iOS 绿 / ERROR = iOS 红 / NEUTRAL = 玻璃白
  *
  * 动画：
- * - 入场：底部滑入 + 缩放 0.85→1（spring 弹性）+ 淡入
+ * - 入场：底部滑入 + 缩放 0.82→1（spring 果冻回弹）+ 淡入
  * - 出场：下沉 + 缩放 1→0.9 + 淡出（tween，不弹，避免"弹出又弹回"的廉价感）
  */
 enum class FeedbackKind { SUCCESS, ERROR, NEUTRAL }
@@ -122,6 +125,7 @@ fun CapsuleFeedbackHost(
     val message by controller.message.collectAsState()
     var visible by remember { mutableStateOf(false) }
     var displayed by remember { mutableStateOf<CapsuleMessage?>(null) }
+    val reduceMotion = rememberReduceMotion()
 
     // 新消息到达：立即换内容并入场；sticky 常驻不自动收起，其余停留 autoDismiss 后收起
     LaunchedEffect(message) {
@@ -158,17 +162,25 @@ fun CapsuleFeedbackHost(
     ) {
         AnimatedVisibility(
             visible = visible && displayed != null,
-            enter = slideInVertically(
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
-                initialOffsetY = { it / 2 }
-            ) + scaleIn(
-                animationSpec = spring(dampingRatio = 0.7f, stiffness = 520f),
-                initialScale = 0.85f
-            ) + fadeIn(tween(120)),
-            exit = slideOutVertically(
-                animationSpec = tween(200),
-                targetOffsetY = { it / 3 }
-            ) + scaleOut(tween(200), targetScale = 0.9f) + fadeOut(tween(160))
+            enter = if (reduceMotion) {
+                fadeIn(tween(100))
+            } else {
+                slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+                    initialOffsetY = { it / 2 }
+                ) + scaleIn(
+                    animationSpec = spring(dampingRatio = 0.54f, stiffness = 560f),
+                    initialScale = 0.82f
+                ) + fadeIn(tween(120))
+            },
+            exit = if (reduceMotion) {
+                fadeOut(tween(100))
+            } else {
+                slideOutVertically(
+                    animationSpec = tween(200),
+                    targetOffsetY = { it / 3 }
+                ) + scaleOut(tween(200), targetScale = 0.9f) + fadeOut(tween(160))
+            }
         ) {
             displayed?.let { msg ->
                 CapsulePill(
@@ -199,7 +211,7 @@ private fun CapsulePill(
         FeedbackKind.NEUTRAL -> Color.White.copy(alpha = 0.55f)
     }
     // 2026-09-16 液态玻璃升级：Android 13+ 真折射深玻璃（透出并折射底层内容），
-    // 回退路径保持原深色 pill 视觉（94% 深底），可读性零回归
+    // 回退路径使用半透深底与同款高光，保留跨主题可读性
     if (rememberRealGlassAvailable()) {
         // effects lambda 是绘制期（非 Composable 上下文），全局参数在组合期读取后捕获
         val dispersionOn = ThemeEffects.GlassDispersion.current > 0f
@@ -207,10 +219,10 @@ private fun CapsulePill(
             modifier = Modifier
                 .padding(horizontal = 24.dp)
                 .shadow(
-                    elevation = 14.dp,
+                    elevation = 10.dp,
                     shape = RoundedCornerShape(50),
-                    ambientColor = Color.Black.copy(alpha = 0.18f),
-                    spotColor = Color.Black.copy(alpha = 0.28f)
+                    ambientColor = Color.Black.copy(alpha = 0.14f),
+                    spotColor = Color.Black.copy(alpha = 0.22f)
                 )
                 .clip(RoundedCornerShape(50))
                 .drawBackdrop(
@@ -230,7 +242,9 @@ private fun CapsulePill(
                             chromaticAberration = dispersionOn
                         )
                     },
-                    onDrawSurface = { drawRect(Color(0xB314181C)) }
+                    highlight = { Highlight.Default.copy(alpha = 0.38f) },
+                    shadow = { Shadow.Default.copy(alpha = 0.28f) },
+                    onDrawSurface = { drawRect(Color(0x9914181C)) }
                 )
         ) {
             PillInner(kind = kind, accent = accent, text = text, actionLabel = actionLabel, onActionClick = onActionClick)
@@ -240,13 +254,13 @@ private fun CapsulePill(
             modifier = Modifier
                 .padding(horizontal = 24.dp)
                 .shadow(
-                    elevation = 14.dp,
+                    elevation = 10.dp,
                     shape = RoundedCornerShape(50),
-                    ambientColor = Color.Black.copy(alpha = 0.18f),
-                    spotColor = Color.Black.copy(alpha = 0.28f)
+                    ambientColor = Color.Black.copy(alpha = 0.14f),
+                    spotColor = Color.Black.copy(alpha = 0.22f)
                 )
                 .clip(RoundedCornerShape(50))
-                .background(Color(0xF01A1D21))
+                .background(Color(0xA61A1D21))
         ) {
             PillInner(kind = kind, accent = accent, text = text, actionLabel = actionLabel, onActionClick = onActionClick)
         }
@@ -270,8 +284,8 @@ private fun BoxScope.PillInner(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = (0.16f * lightIntensity).coerceIn(0f, 1f)),
-                        Color.White.copy(alpha = (0.03f * lightIntensity).coerceIn(0f, 1f)),
+                        Color.White.copy(alpha = (0.12f * lightIntensity).coerceIn(0f, 1f)),
+                        Color.White.copy(alpha = (0.025f * lightIntensity).coerceIn(0f, 1f)),
                         Color.Transparent
                     ),
                     startY = 0f,
@@ -286,8 +300,8 @@ private fun BoxScope.PillInner(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.14f),
-                        Color.White.copy(alpha = 0.04f)
+                        Color.White.copy(alpha = 0.10f),
+                        Color.White.copy(alpha = 0.03f)
                     ),
                     startY = 0f,
                     endY = 120f

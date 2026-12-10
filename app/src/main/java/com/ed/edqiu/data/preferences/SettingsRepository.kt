@@ -71,7 +71,7 @@ class SettingsRepository(context: Context) {
     // 2026-10-21：描边颜色（glassEdgeColorFlow/setGlassEdgeColor）已随「玻璃描边颜色」
     // 设置项一并移除——描边 seed 层恒取 MaterialTheme.colorScheme.primary。
 
-    /** 磨砂强度 0.0-1.0（默认 0.6）：真玻璃 blur 4-20dp、卡片磨砂雾感、背景柔化 */
+    /** 磨砂强度 0.0-1.0（默认 0.6）：真玻璃 blur 4-18dp、卡片磨砂雾感、背景柔化 */
     val blurIntensityFlow: Flow<Float> =
         safeData.map { it[BLUR_INTENSITY] ?: 0.6f }
 

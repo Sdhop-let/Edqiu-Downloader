@@ -1,7 +1,5 @@
 package com.ed.edqiu.ui.components
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -9,18 +7,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Stable content plane for information-heavy cards.
+ * Quiet liquid-glass content plane for information-heavy cards.
  *
- * Liquid Glass is reserved for transient controls and navigation. Content cards use a quiet,
- * theme-aware surface so text, thumbnails and long-form data remain the visual focus rather than
- * competing with backdrop refraction. This is deliberately not a blur/scrim layer.
+ * It shares the live backdrop refraction and theme controls with other glass surfaces while
+ * keeping the lowest surface tier and a light outline for text and media content.
  */
 @Composable
 fun ContentSurface(
@@ -29,13 +25,21 @@ fun ContentSurface(
     color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f),
     borderWidth: Dp = 1.dp,
+    allowRealRefraction: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(color)
-            .border(BorderStroke(borderWidth, borderColor), shape),
-        content = content,
-    )
+    GlassSurface(
+        modifier = modifier,
+        tier = GlassTier.L1,
+        shape = shape,
+        tint = color,
+        allowRealRefraction = allowRealRefraction
+    ) {
+        content()
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .border(borderWidth, borderColor, shape)
+        )
+    }
 }

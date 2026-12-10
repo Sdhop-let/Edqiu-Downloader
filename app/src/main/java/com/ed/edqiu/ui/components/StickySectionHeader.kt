@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,10 +26,7 @@ import kotlin.math.abs
  * 吸顶分组节头（2026-10-20 升级：媒体库分组模式接入）。
  *
  * 设计规范（edqiu-design-system.html §3 / edqiu-screens-content.html §媒体库）：
- * - 材质：**不用完整玻璃配方**——82% 表面色 + 12dp 圆角，避免滚动时与卡片「抢亮」；
- *   Compose 侧未用 Modifier.blur（v1.4.8 事故保守路线；「ColorOS 禁 blur」
- *   归因 2026-10-22 实机实验已证伪），故以高 alpha 表面近似
- *   HTML 原型中「72% 白底 + blur(14px)」的观感意图；
+ * - 材质：轻磨砂 L2 玻璃，保持吸顶标题可读并呈现下层内容折射；
  * - 结构：头像（可选）+ 标题（作者 · 发布日）+ 尾部计数（N 个媒体）；
  * - 吸顶由调用方在 LazyColumn 的 stickyHeader{} 中包裹实现，本组件只负责视觉。
  *
@@ -45,9 +41,9 @@ fun StickySectionHeader(
     avatarInitial: String? = null,
     trailingText: String? = null
 ) {
-    Surface(
+    GlassSurface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+        tier = GlassTier.L2,
         shape = RoundedCornerShape(12.dp)
     ) {
         Row(

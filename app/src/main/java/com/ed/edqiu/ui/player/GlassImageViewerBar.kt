@@ -42,7 +42,7 @@ import com.ed.edqiu.ui.anim.Motion
  *
  * 图片会话不再渲染 GlassActionsPanel / GlassPlayerControls / 播放圆钮 / 播放列表横条，
  * 底部只保留这一行动作：保存到相册 / 分享 / 打开X / 复制链接 / 删除。
- * 视觉对齐 GlassActionsPanel：MediaGlassSurface 深色玻璃（黑 60% + 顶部高光 + 内描边）+
+ * 视觉对齐 GlassActionsPanel：MediaGlassSurface 半透深色玻璃（黑 58% + 顶部高光 + 内描边）+
  * GlassActionItem 同款动作位（白 12% 圆角底 / 删除位红系）；进出动画对齐现有面板
  *（fadeIn + slideInVertically，时长与 GlassPlayerControls 同规格）。
  * 动作回调全部由 PlayerScreen 注入（复用 shareMedia/openSource/copySourceLink 与

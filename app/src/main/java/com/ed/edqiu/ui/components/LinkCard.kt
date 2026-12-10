@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -41,7 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import com.ed.edqiu.ui.util.rememberReduceMotion
+import com.ed.edqiu.ui.util.jellyPressScale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,21 +105,13 @@ fun LinkCard(
     val privacyActive = LocalPrivacyBlur.current
     var reveal by remember(link.tweetId, privacyActive) { mutableStateOf(false) }
     val hideText = privacyActive && !reveal
-    val reduceMotion = rememberReduceMotion()
     val isSelectedForSemantics = selected
 
-    // Inbox entries are content, not transient controls: keep the card surface quiet so URLs,
-    // status and thumbnail remain primary; Liquid Glass is reserved for the floating toolbar.
-    // 按压反馈（2026-09-14）：iOS 风按压缩放（0.975）替代涟漪 —— 按下即跟手，松手弹性回位
+    // Keep content readable while sharing the global jelly press response.
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     // 隐私模式下手势不走 interactionSource，用 reveal 补按压缩放反馈
     val effectivePressed = if (privacyActive) reveal else pressed
-    val cardScale by animateFloatAsState(
-        targetValue = if (effectivePressed && !reduceMotion) 0.975f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 1100f),
-        label = "linkCardPress"
-    )
     // 隐私模式手势（2026-12-09 二次定案）：按住 0.5 秒直接揭示内容（松手复位打码）+ 短按点击。
     // 长按弹「隐藏条目」脱敏菜单的设计已移除——用户实测反馈菜单是干扰（长按意图就是看内容，
     // 按住时长落在菜单区间反而弹出无用弹窗）；多选入口收敛为顶栏「多选」按钮。
@@ -142,21 +133,14 @@ fun LinkCard(
         )
     }
     // 2026-12-09 材质统一（方案 A 用户拍板）：收件箱卡片泛白修复。
-    // 旧壳 ContentSurface = 不透明 surfaceContainerLow（浅色 #F7F7FA 实底），
-    // 在壁纸舞台上与统计卡/搜索栏/筛选胶囊的 GlassSurface 玻璃语言割裂成"死白块"。
-    // 现迁回 GlassSurface L2——与统计总览卡（信息密集组件先例，ListScreen
-    // InboxOverviewCard）同材质同层级：浅色 bgAlpha 0.38 + 0.12 白衬底保证文字
-    // 可读性，深色走 DarkGlassBase；真折射/磨砂/边缘光自动跟随全局玻璃三滑块。
-    // 按压缩放/选中态淡底/隐私模糊/状态 pill 全部保留，仅换壳。
+    // 与统计卡、搜索栏和筛选控件统一走低层级玻璃表面，背景细节和文字保持可辨。
+    // 折射、磨砂和边缘光随全局参数变化，选中态与隐私模糊继续独立呈现。
     GlassSurface(
         tier = GlassTier.L2,
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = cardScale
-                scaleY = cardScale
-            }
+            .jellyPressScale(effectivePressed)
             .then(gestureModifier)
             .semantics(mergeDescendants = true) {
                 role = Role.Button

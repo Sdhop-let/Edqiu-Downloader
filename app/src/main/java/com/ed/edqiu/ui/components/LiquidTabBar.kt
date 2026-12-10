@@ -1,5 +1,6 @@
 package com.ed.edqiu.ui.components
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -41,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -49,11 +51,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
+import com.ed.edqiu.ui.util.rememberReduceMotion
 
 /**
  * 液态玻璃（Liquid Glass）底部导航 — 悬浮胶囊样式。
  *
- * - Tab Bar 外壳完全透明，仅选中胶囊有玻璃背景
+ * - 半透明折射玻璃外壳，选中项叠加独立镜片
  * - 胶囊尺寸与单个 Tab 按钮完全贴合
  * - 高度 50dp，圆角 16dp
  * - 按压：胶囊 tween 50ms 立即到位
@@ -81,6 +94,17 @@ fun LiquidTabBar(
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val dark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
     val liquidGlass = liquidGlassEnabled && com.ed.edqiu.ui.theme.ThemeEffects.LiquidGlassEnabled.current
+    val appBackdrop = LocalAppBackdrop.current
+    val tabContentBackdrop = rememberLayerBackdrop()
+    val selectedTabBackdrop = appBackdrop?.let {
+        rememberCombinedBackdrop(it, tabContentBackdrop)
+    }
+    val hasRealSelectedLens = liquidGlass &&
+        selectedTabBackdrop != null &&
+        Build.VERSION.SDK_INT >= 33
+    val chromaticAberrationEnabled =
+        com.ed.edqiu.ui.theme.ThemeEffects.GlassDispersion.current > 0f
+    val reduceMotion = rememberReduceMotion()
 
     BoxWithConstraints(
         modifier = modifier
@@ -100,6 +124,17 @@ fun LiquidTabBar(
             // 按压仍 tween 50ms 立即跟手
             animationSpec = if (pressedIndex >= 0) tween(50) else spring(dampingRatio = 0.8f, stiffness = 260f),
             label = "capsuleX"
+        )
+        val capsulePressed = pressedIndex >= 0 && !reduceMotion
+        val capsuleScaleX by animateFloatAsState(
+            targetValue = if (capsulePressed) 1.04f else 1f,
+            animationSpec = spring(dampingRatio = 0.56f, stiffness = 680f),
+            label = "capsulePressX"
+        )
+        val capsuleScaleY by animateFloatAsState(
+            targetValue = if (capsulePressed) 0.90f else 1f,
+            animationSpec = spring(dampingRatio = 0.56f, stiffness = 680f),
+            label = "capsulePressY"
         )
 
         // 胶囊圆角动态贴合（2026-09-14，Apple Liquid Glass 细节）：
@@ -121,26 +156,23 @@ fun LiquidTabBar(
         if (liquidGlass) {
             // 2026-09-16 液态玻璃升级：Backdrop 真折射（vibrancy+blur+lens，Android 13+），
             // 透出并折射正下方滚动内容；低版本/关闭时自动回退渐变模拟玻璃。
-            // 折射带 14dp ≤ 最小圆角 25dp，符合 lens 参数约束
-            // 2026-09-28：blurRadius 不再写死 8dp，默认按全局「模糊强度」滑块取值（4-20dp）
-            // 2026-10-22「底部透字」定版：底栏显式固定 8dp 轻磨砂——全局滑块 0.6 档
-            // 13.6dp 会把滚入底栏的文字糊成色块（透色不透字）；网易云级透字需要
-            // 文字轮廓可辨，8dp 是「磨砂质感 + 字可辨」的平衡点。播放器控制层等
-            // 其余表面仍跟随全局滑块不受影响。
+            // 参考组件使用约 40% 的半透表面；遵循全局透明度设置，不再额外拉到
+            // 近乎全透明。8dp 轻磨砂保留底栏下方内容的可辨轮廓。
             GlassOverlaySurface(
                 shape = RoundedCornerShape(25.dp),
                 style = OverlayGlassStyle.Light,
                 blurRadius = 8.dp,
-                lensHeight = 14.dp,
-                // 2026-10-24 液态强化：折射位移 14→16dp，边缘弯折更明显（≤ 最小圆角 25dp 约束）
-                lensAmount = 16.dp,
-                // 2026-10-24 透光强化：0.35→0.5（t 封顶 1.0，表面 alpha 下探 0.16）——
-                // 透光底部：内容从底栏下方穿透可辨
-                transparencyBoost = 0.5f,
+                // Backdrop 示例的底栏镜头约为 24dp，当前 50dp 胶囊的半径为 25dp。
+                lensHeight = 22.dp,
+                lensAmount = 24.dp,
                 // 2026-10-22 用户反馈：底栏外圈不要描边——干净玻璃壳
                 showEdgeAccent = false,
                 // 2026-10-24 用户反馈：tab 栏边缘取消白线描边——跳过顶光白洗整层
                 showSheen = false,
+                // 底栏关掉 Backdrop 默认轮廓高光与投影，避免双层白边；LiquidGlass 侧已
+                // 改为透明非 null（copy(alpha=0f)）而非 null，规避 null+null 渲染空层
+                showHighlight = false,
+                showShadow = false,
                 modifier = Modifier.fillMaxSize()
             ) { }
         } else {
@@ -152,38 +184,34 @@ fun LiquidTabBar(
             )
         }
 
-        // 选中胶囊（2026-10-24 按钮透明可观重做）：primary 低透明色洗替代
-        // primaryContainer 0.94 实底——内容从胶囊下穿透可辨，选中态由
-        // 主题色 tint（图标/文字转 primary，Apple tab 选中语言）承担；
-        // 圆角随位置动态贴合外壳内壁
-        if (liquidGlass) {
+        // Backdrop 不可用时保留轻量胶囊作为回退，正常 Android 13+ 路径会在
+        // Tab 内容捕获完成后绘制真正的独立折射镜片。
+        if (!hasRealSelectedLens) {
             Box(
                 modifier = Modifier
                     .offset(x = capsuleX.dp)
                     .width(itemWidth)
                     .fillMaxHeight()
                     .padding(horizontal = 3.dp, vertical = 3.dp)
+                    .graphicsLayer {
+                        scaleX = capsuleScaleX
+                        scaleY = capsuleScaleY
+                    }
                     .clip(RoundedCornerShape(capsuleRadius.dp))
                     .background(
-                        MaterialTheme.colorScheme.primary.copy(
-                            alpha = if (dark) 0.38f else 0.28f
-                        )
+                        if (liquidGlass) {
+                            MaterialTheme.colorScheme.primary.copy(
+                                alpha = if (dark) 0.38f else 0.28f
+                            )
+                        } else primaryContainer
                     )
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .offset(x = capsuleX.dp)
-                    .width(itemWidth)
-                    .fillMaxHeight()
-                    .padding(horizontal = 3.dp, vertical = 3.dp)
-                    .clip(RoundedCornerShape(capsuleRadius.dp))
-                    .background(primaryContainer)
             )
         }
 
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (hasRealSelectedLens) Modifier.layerBackdrop(tabContentBackdrop) else Modifier),
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEachIndexed { index, tab ->
@@ -268,6 +296,52 @@ fun LiquidTabBar(
                     }
                 }
             }
+        }
+
+        if (hasRealSelectedLens) {
+            Box(
+                modifier = Modifier
+                    .offset(x = capsuleX.dp)
+                    .width(itemWidth)
+                    .fillMaxHeight()
+                    .padding(horizontal = 3.dp, vertical = 3.dp)
+                    .drawBackdrop(
+                        backdrop = selectedTabBackdrop,
+                        shape = { RoundedCornerShape(capsuleRadius.dp) },
+                        effects = {
+                            lens(
+                                refractionHeight = 12.dp.toPx(),
+                                refractionAmount = 18.dp.toPx(),
+                                chromaticAberration = chromaticAberrationEnabled
+                            )
+                        },
+                        highlight = { Highlight.Default.copy(width = 0.8.dp, alpha = 0.14f) },
+                        shadow = {
+                            Shadow.Default.copy(
+                                radius = 6.dp,
+                                color = Color.Black.copy(alpha = 0.14f),
+                                alpha = 0.16f
+                            )
+                        },
+                        innerShadow = {
+                            InnerShadow.Default.copy(
+                                radius = 6.dp,
+                                color = if (dark) Color.White else Color.Black,
+                                alpha = 0.06f
+                            )
+                        },
+                        onDrawSurface = {
+                            drawRect(
+                                if (dark) Color.White.copy(alpha = 0.09f)
+                                else Color.Black.copy(alpha = 0.05f)
+                            )
+                        }
+                    )
+                    .graphicsLayer {
+                        scaleX = capsuleScaleX
+                        scaleY = capsuleScaleY
+                    }
+            )
         }
     }
 }

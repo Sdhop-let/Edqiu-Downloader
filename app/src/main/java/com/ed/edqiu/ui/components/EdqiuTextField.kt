@@ -2,7 +2,6 @@ package com.ed.edqiu.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -53,16 +52,6 @@ fun EdqiuTextField(
     val focused by interaction.collectIsFocusedAsState()
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-
-    val container by animateColorAsState(
-        targetValue = when {
-            !enabled -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
-            focused -> MaterialTheme.colorScheme.surfaceContainerHigh
-            else -> MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        animationSpec = tween(Motion.Control),
-        label = "edqiuTextFieldContainer"
-    )
     val outline by animateColorAsState(
         targetValue = when {
             isError -> MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
@@ -82,35 +71,51 @@ fun EdqiuTextField(
                 modifier = Modifier.padding(bottom = 5.dp)
             )
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(container, RoundedCornerShape(12.dp))
-                .border(1.dp, outline, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = onSurface),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            singleLine = singleLine,
-            minLines = minLines,
-            enabled = enabled,
-            visualTransformation = visualTransformation,
-            keyboardOptions = keyboardOptions,
-            interactionSource = interaction,
-            decorationBox = { inner ->
-                Box {
-                    if (value.isEmpty() && placeholder != null) {
-                        Text(
-                            text = placeholder,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = onSurfaceVariant.copy(alpha = 0.7f),
-                            maxLines = 1
-                        )
+        GlassSurface(
+            modifier = Modifier.fillMaxWidth(),
+            tier = if (focused) GlassTier.L2 else GlassTier.L1,
+            shape = RoundedCornerShape(12.dp),
+            tint = if (focused) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow,
+            allowRealRefraction = false
+        ) {
+            Box {
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    singleLine = singleLine,
+                    minLines = minLines,
+                    enabled = enabled,
+                    visualTransformation = visualTransformation,
+                    keyboardOptions = keyboardOptions,
+                    interactionSource = interaction,
+                    decorationBox = { inner ->
+                        Box {
+                            if (value.isEmpty() && placeholder != null) {
+                                Text(
+                                    text = placeholder,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = onSurfaceVariant.copy(alpha = 0.7f),
+                                    maxLines = 1
+                                )
+                            }
+                            inner()
+                        }
                     }
-                    inner()
+                )
+                if (outline != Color.Transparent) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .border(1.dp, outline, RoundedCornerShape(12.dp))
+                    )
                 }
             }
-        )
+        }
     }
 }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -134,6 +136,7 @@ import com.ed.edqiu.ui.components.GlassSurface
 import com.ed.edqiu.ui.components.GlassTier
 import com.ed.edqiu.ui.components.StickySectionHeader
 import com.ed.edqiu.ui.components.rememberTitleCollapseProgress
+import com.ed.edqiu.ui.util.jellyPressScale
 import java.io.File
 import java.util.Date
 import java.util.Locale
@@ -1071,7 +1074,8 @@ fun MediaLibraryScreen(
                     val largest = group.items.maxByOrNull { it.fileSize.coerceAtLeast(0L) }
                     com.ed.edqiu.ui.components.ContentSurface(
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        allowRealRefraction = false
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
@@ -1596,6 +1600,8 @@ private fun PostMediaStackCard(
     onExpand: () -> Unit,
     onLongPress: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val gesturePolicy = mediaLibraryGesturePolicy(LocalPrivacyBlur.current)
     val previewItems = stack.items.take(3).asReversed()
     val imageCount = stack.items.count { it.mediaType == MediaType.IMAGE }
@@ -1604,7 +1610,10 @@ private fun PostMediaStackCard(
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .jellyPressScale(pressed)
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = onExpand,
                 onLongClick = if (gesturePolicy.selectOnLongPress) onLongPress else null,
             ),
@@ -1775,6 +1784,8 @@ private fun GridMediaCard(
     // 落位确认高亮（主色描边脉冲，限时 3s）
     highlighted: Boolean = false
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     var showDelete by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     // 共享封面过渡：封面区域窗口坐标边界，点击时作为「封面飞入全屏」几何起点
@@ -1808,6 +1819,7 @@ private fun GridMediaCard(
         shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .jellyPressScale(pressed)
             .drawWithContent {
                 drawContent()
                 val alpha = pulseAlpha ?: return@drawWithContent
@@ -1822,6 +1834,8 @@ private fun GridMediaCard(
             }
             // 多选模式：点按=切换选中；常态：点按=播放，长按=进入多选并选中（S5）
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = { if (selectionMode) onToggleSelect() else onPlay(coverBounds) },
                 onLongClick = if (gesturePolicy.selectOnLongPress) onLongPress else null
             )

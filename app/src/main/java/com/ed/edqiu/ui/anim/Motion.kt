@@ -53,11 +53,10 @@ object Motion {
 
     // ===== 弹簧 =====
 
-    /** 按压缩放反馈（低刚度、轻微过冲、无机械弹跳）。 */
-    fun pressed() = spring<Float>(dampingRatio = 0.75f, stiffness = 600f)
+    /** 按压果冻反馈（轻微横向鼓起、纵向压缩，松手时柔弹回位）。 */
+    fun pressed() = spring<Float>(dampingRatio = 0.56f, stiffness = 680f)
 
     /** 滑杆 thumb / 播放进度 thumb 增强。 */
     fun thumb() = spring<Float>(dampingRatio = 0.8f, stiffness = 500f)
 
 }
-    

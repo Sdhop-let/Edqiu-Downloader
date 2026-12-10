@@ -15,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -372,6 +373,23 @@ private fun isMonoColor(c: Color): Boolean {
     return maxOf(r, g, b) - minOf(r, g, b) < 24
 }
 
+private fun glassSurfaceColor(
+    dark: Boolean,
+    tier: GlassTier,
+    tint: Color,
+    transparency: Float,
+    effectiveFrost: Float
+): Color {
+    val alphaScale = (1.10f - 0.75f * transparency).coerceIn(0.5f, 1.5f)
+    val base = if (dark) {
+        GlassTokens.DarkGlassBase.copy(alpha = (tier.bgAlpha + 0.06f) * alphaScale)
+    } else {
+        Color.White.copy(alpha = (tier.bgAlpha + 0.06f) * alphaScale)
+    }
+    val tintAmount = (if (dark) 0.32f else 0.28f) * (1f - effectiveFrost * 0.25f)
+    return androidx.compose.ui.graphics.lerp(base, tint.copy(alpha = 0.28f), tintAmount)
+}
+
 @Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
@@ -401,23 +419,18 @@ fun GlassSurface(
     val lightIntensity = ThemeEffects.GlassLightIntensity.current.coerceIn(0f, 1f)
     val dispersion = ThemeEffects.GlassDispersion.current.coerceIn(0f, 1f)
 
-    // 玻璃底色 = 半透明白（主体）+ 主题容器色 tint（带主题色的磨砂面板）
-    // 透明度 t：底色 alpha 在 1.3x（实）与 0.55x（透）之间缩放——深色背景上卡片明度远高于背景，
-    // 图底关系由结构保证
-    val alphaScale = 1.30f - 0.75f * transparency
-    val base = if (dark) {
-        GlassTokens.DarkGlassBase.copy(alpha = (tier.bgAlpha + 0.10f) * alphaScale)
-    } else {
-        // 2026-10-25 壁纸舞台灰字可读性：浅色主题卡面 +0.12 白——灰字（onSurfaceVariant）
-        // 需要稳定浅色衬底，壁纸照片的暗区透过薄卡面会让深灰字不可读（用户实报）。
-        // 壁纸仍透出 50%+，玻璃感由折射边缘与色散保留
-        Color.White.copy(alpha = (tier.bgAlpha + 0.12f) * alphaScale)
-    }
-    // tint 叠加：磨砂越强 → tint 越轻，让被磨砂的背景色域更透出
-    val glassColor = androidx.compose.ui.graphics.lerp(
-        base,
-        tint.copy(alpha = if (dark) 0.30f else 0.34f),
-        (if (dark) 0.45f else 0.40f) * (1f - frost * 0.4f)
+    // 透明度滑块控制材质底色 alpha。默认档降低白色覆盖率，让壁纸明暗与色彩透进卡面。
+    // 2026-12-10 玻璃锚定（减白 + 加磨砂）：亮壁纸不增白衬底（保持低白防泛白），
+    // 改由磨砂增强压柔壁纸细节，保证文字可读且壁纸色彩仍透出。
+    val wallLum = ThemeEffects.WallpaperLuminance.current
+    val effectiveFrost = GlassTokens.wallpaperAdjustedFrost(frost, wallLum)
+    // 与文字自适应共用相同的表面色公式，主题 tint 只作轻染色。
+    val glassColor = glassSurfaceColor(
+        dark = dark,
+        tier = tier,
+        tint = tint,
+        transparency = transparency,
+        effectiveFrost = effectiveFrost
     )
 
     // 2026-09-21 投影已移除：shadow 的外扩模糊会从透明玻璃背后透出（长方形色块）。
@@ -449,9 +462,8 @@ fun GlassSurface(
         Build.VERSION.SDK_INT >= 33 &&
         liquidGlass &&
         shape is CornerBasedShape
-    // 真折射磨砂半径跟随全局磨砂强度（与 GlassOverlaySurface 同源 GlassTokens.frostBlur
-    // 4-20dp：0%=通透见底 4dp，100%=重磨砂 20dp）
-    val realBlur = GlassTokens.frostBlur(frost)
+    // 真折射磨砂半径跟随全局磨砂强度（含壁纸亮度锚定），与 GlassOverlaySurface 共用范围。
+    val realBlur = GlassTokens.frostBlur(effectiveFrost)
     // 边缘折射（2026-10-21 对齐教程：深度 = 折射带宽度；位移随折射强度缩放）
     val realRefraction = ThemeEffects.GlassRefractionStrength.current.coerceIn(0f, 1f)
     val realLensHeight = GlassTokens.RefractionBand
@@ -491,8 +503,8 @@ fun GlassSurface(
                 Modifier
                     .matchParentSize()
                     .drawBackdrop(
-                        backdrop = stageBackdrop!!,
-                        shape = { shape as CornerBasedShape },
+                        backdrop = stageBackdrop,
+                        shape = { shape },
                         effects = {
                             vibrancy()
                             blur(realBlur.toPx())
@@ -507,14 +519,14 @@ fun GlassSurface(
                         onDrawSurface = { drawRect(glassColor) }
                     )
             )
-            // 表面光装饰：背后已有真实采样，白装饰 ×0.7 收敛，避免白叠白
+            // 表面光装饰压低一档，减少白色覆盖，让折射与背景色域显出来。
             GlassSurfaceLights(
                 dark = dark,
                 tier = tier,
                 lightAngle = lightAngle,
                 lightIntensity = lightIntensity,
                 lightStrength = lightStrength,
-                alphaScale = 0.7f
+                alphaScale = 0.55f
             )
         } else if (liquidGlass) {
             // ── 手绘回退路径（Android 13 以下 / backdrop 不可用）：背后无采样，装饰保持原强度 ──
@@ -524,17 +536,17 @@ fun GlassSurface(
                 lightAngle = lightAngle,
                 lightIntensity = lightIntensity,
                 lightStrength = lightStrength,
-                alphaScale = 1f
+                alphaScale = 0.72f
             )
             // 磨砂雾感（磨砂强度缩放）
             // （2026-09-14 v1.4.8 曾移除 blur 修饰符——当时归因 ColorOS 离屏白框；
             // 该 OS 归因 2026-10-22 实机四用例实验证伪，A 方案恢复真高斯磨砂）
             // 2026-10-21 对齐液态玻璃教程：雾感减半（对齐教程 Frost=4 的轻磨砂），
             // alpha 乘光源亮度
-            // 2026-10-22 A 方案：渐变之上叠加真 RenderEffect 高斯（半径 8→36dp 随磨砂强度），
+            // 2026-10-22 A 方案：渐变之上叠加真 RenderEffect 高斯（半径 8→20dp 随磨砂强度），
             // 把方向性渐变的硬过渡抹成均匀雾场——Apple 磨砂是高斯，不是线性渐隐。
             // 半径与 GlassBackground 背景 blur（frost²×64dp≈23dp @0.6）同量级，保证
-            // 卡片雾场与背景雾场粒度一致；默认 0.6 → 24.8dp。
+            // 卡片雾场与背景雾场粒度一致；默认 0.6 → 15.2dp。
             // 安全配置沿用实验验证过的结构：Unbounded 边缘处理 + 外层 clip(shape) 保证圆角
             //（v1.4.6 教训：卡片内磨砂层用 Unbounded、全屏背景层才用默认 clamp；
             //  GlassBackground 的背景 blur 同款模式已在生产环境运行至今）。
@@ -556,7 +568,7 @@ fun GlassSurface(
                         )
                         .then(
                             if (Build.VERSION.SDK_INT >= 31) {
-                                Modifier.blur((8f + 28f * frost).dp, BlurredEdgeTreatment.Unbounded)
+                                Modifier.blur((8f + 12f * frost).dp, BlurredEdgeTreatment.Unbounded)
                             } else {
                                 Modifier
                             }
@@ -609,8 +621,8 @@ fun GlassSurface(
  * 视频场景专用深色玻璃。
  *
  * 与 [GlassSurface] 的关键区别：
- * - **永远深色底**（黑 60%），不受明暗主题影响
- * - 顶部高光是**白色 18%**（中等强度，不像普通玻璃那么抢戏）
+ * - **永远深色底**（黑 58%），不受明暗主题影响
+ * - 顶部高光是**白色 12%**，保留反光层次并让画面透出来
  * - 适合视频播放器玻璃面板——在动态彩色视频画面上保持低调
  *
  * 视频控制层玻璃必须是深色的原因：浅色玻璃在视频上会形成大块白雾，
@@ -622,17 +634,17 @@ fun MediaGlassSurface(
     shape: Shape = RoundedCornerShape(0.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
-    var m = modifier.clip(shape)
+    val m = modifier.clip(shape)
     Box(modifier = m.background(Color.Black.copy(alpha = GlassTokens.MediaGlassBlackAlpha))) {
-        // 顶部高光（白色 18%）—— 给深色玻璃一个微妙的"反光"，模拟 iOS 控制层
+        // 顶部高光（白色 12%）—— 给深色玻璃一个微妙的反光
         Box(
             Modifier
                 .matchParentSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.18f),
-                            Color.White.copy(alpha = 0.04f),
+                            Color.White.copy(alpha = 0.12f),
+                            Color.White.copy(alpha = 0.03f),
                             Color.Transparent
                         ),
                         startY = 0f,
@@ -640,16 +652,16 @@ fun MediaGlassSurface(
                     )
                 )
         )
-        // 内部白色描边（顶部 18%，底部 4%）—— Liquid 灵魂在深色底上更精致
+        // 内部白色描边（顶部 15%，底部 2.5%），让曲面反射沿边缘渐隐
         Box(
             Modifier
                 .matchParentSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.22f),
-                            Color.White.copy(alpha = 0.06f),
-                            Color.White.copy(alpha = 0.04f)
+                            Color.White.copy(alpha = 0.15f),
+                            Color.White.copy(alpha = 0.04f),
+                            Color.White.copy(alpha = 0.025f)
                         ),
                         startY = 0f,
                         endY = 60f
@@ -691,6 +703,36 @@ fun GlassBackground(
         value = WallpaperProvider.load(context, force = wallpaperVersion > 0)
     }
 
+    // ── 壁纸亮度采样 + 文字自适应（2026-12-10）──
+    // 仅壁纸 Bitmap 引用变化时重算一次；文字颜色按「玻璃有效底色」微调明度，
+    // 保证任意壁纸下 onSurface/onSurfaceVariant 可读（亮壁纸文字加深、暗壁纸文字变浅）。
+    val wallLum = remember(wallpaper) { wallpaper?.sampleAverageLuminance() ?: 0.5f }
+    val transparency = ThemeEffects.GlassTransparency.current.coerceIn(0f, 1f)
+    val frost = ThemeEffects.GlassFrostStrength.current.coerceIn(0f, 1f)
+    val effectiveFrost = GlassTokens.wallpaperAdjustedFrost(frost, wallLum)
+    val referenceGlass = glassSurfaceColor(
+        dark = dark,
+        tier = GlassTier.L2,
+        tint = scheme.primaryContainer,
+        transparency = transparency,
+        effectiveFrost = effectiveFrost
+    )
+    val backdropLuminance = if (wallpaper != null) {
+        val scrimAlpha = if (dark) 0.34f else 0.35f
+        val scrimLuminance = if (dark) 0f else 1f
+        wallLum * (1f - scrimAlpha) + scrimLuminance * scrimAlpha
+    } else {
+        scheme.background.luminance()
+    }
+    val effectiveSurfaceLuminance =
+        referenceGlass.luminance() * referenceGlass.alpha + backdropLuminance * (1f - referenceGlass.alpha)
+    val adaptiveScheme = remember(scheme, effectiveSurfaceLuminance) {
+        scheme.copy(
+            onSurface = adaptTextColor(scheme.onSurface, effectiveSurfaceLuminance),
+            onSurfaceVariant = adaptTextColor(scheme.onSurfaceVariant, effectiveSurfaceLuminance)
+        )
+    }
+
     // ── 舞台捕获层（2026-10-24 独立舞台架构）──
     // stageBackdrop 捕获下方「壁纸锐源 + scrim」Box，经 LocalStageBackdrop 提供给卡片等
     // 捕获链内元素做真玻璃采样：舞台链内只有静态壁纸，不含卡片自身 → 无递归捕获，
@@ -713,7 +755,11 @@ fun GlassBackground(
         0.6f to scheme.surfaceContainer,
         1f to scheme.surfaceContainerHigh
     )
-    CompositionLocalProvider(LocalStageBackdrop provides stageBackdrop) {
+    CompositionLocalProvider(
+        LocalStageBackdrop provides stageBackdrop,
+        ThemeEffects.WallpaperLuminance provides wallLum
+    ) {
+    MaterialTheme(colorScheme = adaptiveScheme) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         // 窗口实际尺寸 → 像素（radialGradient 的 center/radius 以 px 计）
         val wPx = with(density) { maxWidth.toPx() }
@@ -785,6 +831,22 @@ fun GlassBackground(
         }
         content()
         }
+    }
+    }
+}
+
+/**
+ * 文字颜色自适应（2026-12-10）：根据壁纸亮度微调文字明度，保证对比度。
+ *
+ * 由 L2 表面色公式和壁纸亮度合成有效底色，再据此微调文字明度。
+ * 幅度最大 15%，克制度内不突兀。
+ */
+private fun adaptTextColor(base: Color, effectiveSurfaceLuminance: Float): Color {
+    val t = ((effectiveSurfaceLuminance - 0.5f) * 0.5f).coerceIn(-0.15f, 0.15f)
+    return if (t >= 0f) {
+        androidx.compose.ui.graphics.lerp(base, Color.Black, t)
+    } else {
+        androidx.compose.ui.graphics.lerp(base, Color.White, -t)
     }
 }
 

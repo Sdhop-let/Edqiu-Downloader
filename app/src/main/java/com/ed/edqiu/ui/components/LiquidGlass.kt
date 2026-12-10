@@ -31,6 +31,8 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
 import com.ed.edqiu.ui.theme.GlassTokens
 import com.ed.edqiu.ui.theme.ThemeEffects
 
@@ -83,11 +85,11 @@ fun rememberRealGlassAvailable(): Boolean {
  * Android 13+ 且液态玻璃开关开启且 backdrop 可用时走真折射；
  * 否则回退现有视觉：
  * - [OverlayGlassStyle.Light] → [GlassSurface] 渐变模拟玻璃（L2）
- * - [OverlayGlassStyle.Dark] → 深色玻璃（黑 60% + 高光描边，原 MediaGlassSurface 语义）
+ * - [OverlayGlassStyle.Dark] → 深色玻璃（半透深底 + 高光描边）
  *
  * @param shape 必须 CornerBasedShape（lens 折射要求）
  * @param blurRadius 磨砂强度；传 null（默认）时按全局「模糊强度」滑块取值
- *   （4-20dp，ThemeEffects.GlassFrostStrength），底栏等所有真玻璃表面统一跟随；
+ *   （4-18dp，ThemeEffects.GlassFrostStrength），底栏等所有真玻璃表面统一跟随；
  *   特殊场景（如视频控制层需要固定观感）可显式传固定值
  * @param lensHeight 边缘折射带高度，需 ≤ 最小圆角半径
  * @param lensAmount 折射位移量
@@ -113,11 +115,14 @@ fun GlassOverlaySurface(
     // 沿光源方向的白色渐变洗光（顶部亮缘观感的主要来源）。底栏传 false，
     // 播放器控制层等保持默认 true
     showSheen: Boolean = true,
+    // Backdrop 默认会附加轮廓高光与投影。悬浮底栏单独关掉它们，避免出现双层白边。
+    showHighlight: Boolean = true,
+    showShadow: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val backdrop = LocalAppBackdrop.current
     val liquidGlass = ThemeEffects.LiquidGlassEnabled.current
-    // 磨砂度随「磨砂强度」取值（GlassTokens.frostBlur：0%=通透见底 4dp，100%=重磨砂 20dp）
+    // 磨砂度随「磨砂强度」取值（GlassTokens.frostBlur：0%=通透见底 4dp，100%=重磨砂 18dp）
     val effectiveBlur = blurRadius ?: GlassTokens.frostBlur(ThemeEffects.GlassFrostStrength.current)
     // Android 13+（RuntimeShader/AGSL 折射）；31/32 设备走回退——RenderEffect 离屏渲染
     // 曾因 v1.4.8 白框事故被禁（当时归因 ColorOS，2026-10-22 实机实验证伪该归因）；
@@ -137,7 +142,9 @@ fun GlassOverlaySurface(
             transparencyBoost = transparencyBoost,
             showEdgeAccent = showEdgeAccent,
             showSheen = showSheen,
-            backdrop = backdrop!!,
+            showHighlight = showHighlight,
+            showShadow = showShadow,
+            backdrop = backdrop,
             content = content
         )
     } else {
@@ -162,6 +169,8 @@ private fun RealGlassOverlay(
     transparencyBoost: Float,
     showEdgeAccent: Boolean,
     showSheen: Boolean,
+    showHighlight: Boolean,
+    showShadow: Boolean,
     backdrop: Backdrop,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -185,11 +194,11 @@ private fun RealGlassOverlay(
     val rad = (lightAngle * PI / 180.0).toFloat()
     val lightDx = -cos(rad)
     val lightDy = sin(rad)
-    // 表面色（透明度：0=实 0.58，1=透 0.16；Dark 风格（媒体条）保持可读下限）
+    // 表面色随透明度降低覆盖率；Dark 风格（媒体条）保持可读下限。
     val surface = when (style) {
         OverlayGlassStyle.Light ->
-            if (darkTheme) GlassTokens.DarkGlassBase.copy(alpha = 0.62f - 0.36f * t)
-            else Color.White.copy(alpha = 0.58f - 0.42f * t)
+            if (darkTheme) GlassTokens.DarkGlassBase.copy(alpha = 0.54f - 0.40f * t)
+            else Color.White.copy(alpha = 0.50f - 0.42f * t)
         OverlayGlassStyle.Dark -> Color(0xFF14181C).copy(alpha = 0.80f - 0.28f * t)
     }
     // 压暗：只压 RGB、保留 alpha——保持半透明语义，避免把「透」压成「实」
@@ -228,6 +237,8 @@ private fun RealGlassOverlay(
                     chromaticAberration = dispersionOn
                 )
             },
+            highlight = if (showHighlight) ({ Highlight.Default }) else ({ Highlight.Default.copy(alpha = 0f) }),
+            shadow = if (showShadow) ({ Shadow.Default }) else ({ Shadow.Default.copy(alpha = 0f) }),
             onDrawSurface = { drawRect(drawnSurface) }
         )
     ) {
@@ -327,7 +338,7 @@ private fun FallbackGlassOverlay(
     }
 }
 
-/** 深色玻璃回退：原 MediaGlassSurface 视觉（黑 60% + 顶部高光 + 内描边）。 */
+/** 深色玻璃回退：半透黑底、顶部高光与内描边。 */
 @Composable
 private fun FallbackDarkGlassSurface(
     modifier: Modifier,
@@ -342,8 +353,8 @@ private fun FallbackDarkGlassSurface(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.18f),
-                            Color.White.copy(alpha = 0.04f),
+                            Color.White.copy(alpha = 0.12f),
+                            Color.White.copy(alpha = 0.03f),
                             Color.Transparent
                         ),
                         startY = 0f,
@@ -357,9 +368,9 @@ private fun FallbackDarkGlassSurface(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.22f),
-                            Color.White.copy(alpha = 0.06f),
-                            Color.White.copy(alpha = 0.04f)
+                            Color.White.copy(alpha = 0.15f),
+                            Color.White.copy(alpha = 0.04f),
+                            Color.White.copy(alpha = 0.025f)
                         ),
                         startY = 0f,
                         endY = 60f
