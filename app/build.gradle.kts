@@ -40,28 +40,12 @@ val ciTestKeyPassword = ciTestKeystoreProps.getProperty("keyPassword")
 val hasCiTestSigning = ciTestStoreFile != null && ciTestStorePassword != null &&
     ciTestKeyAlias != null && ciTestKeyPassword != null
 
-// Firebase client identifiers are public configuration; FCM sender credentials stay server-side.
-fun firebaseBuildValue(name: String): String =
-    providers.gradleProperty(name).orNull?.takeIf { it.isNotBlank() }
-        ?: System.getenv(name)?.takeIf { it.isNotBlank() }
-        ?: ""
-
-fun firebaseBuildLiteral(name: String): String {
-    val value = firebaseBuildValue(name)
-    require(value.all { it.isLetterOrDigit() || it in "_:-." }) { "$name has invalid characters" }
-    return "\"$value\""
-}
-
 android {
     namespace = "com.ed.edqiu"
     compileSdk = 37
 
     defaultConfig {
         applicationId = "com.ed.Edqiu"
-        buildConfigField("String", "FIREBASE_API_KEY", firebaseBuildLiteral("FIREBASE_API_KEY"))
-        buildConfigField("String", "FIREBASE_APP_ID", firebaseBuildLiteral("FIREBASE_APP_ID"))
-        buildConfigField("String", "FIREBASE_PROJECT_ID", firebaseBuildLiteral("FIREBASE_PROJECT_ID"))
-        buildConfigField("String", "FIREBASE_SENDER_ID", firebaseBuildLiteral("FIREBASE_SENDER_ID"))
         // 2026-11-07 定案：仅支持 Android 13+（API 33）——隐私模糊/现代存储路径全量可用，
         // API<31 的 PrivacyGateBox 蒙层兜底成为死分支（保留不删，注释已标注）
         minSdk = 33
@@ -287,10 +271,6 @@ dependencies {
 
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
-
-    // FCM carries only a cloud-config invalidation hint; the app re-fetches and validates GitHub config.
-    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
-    implementation("com.google.firebase:firebase-messaging")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")

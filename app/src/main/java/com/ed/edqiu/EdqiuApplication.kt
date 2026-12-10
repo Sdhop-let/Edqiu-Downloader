@@ -63,8 +63,6 @@ class EdqiuApplication : TwitterDownloaderApp() {
             })
         }
         container = AppContainer(this)
-        // FCM is optional for local builds; missing Firebase client IDs preserve the existing HTTP polling fallback.
-        com.ed.edqiu.service.AuthorCloudControlPush.initialize(this)
         applicationScope.launch {
             container.settingsRepository.backgroundSyncFlow
                 .distinctUntilChanged()

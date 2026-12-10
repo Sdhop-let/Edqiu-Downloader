@@ -1,6 +1,6 @@
 # 云控配置指南（作者手册）
 
-> 2026-11-29 首次定稿；2026-12-04 按 E-0.5.2（versionCode 107）候选源码复核。需要此版本或更高版本，客户端才具备 FCM 失效通知；FCM 触发后仍从 GitHub HTTPS 拉取并校验配置，不直接信任消息负载。
+> 2026-11-29 首次定稿；2026-12-10 按 E-0.5.3（versionCode 108）复核。云控仅经 GitHub HTTPS 拉取并校验配置。
 > 本文档覆盖：两个云控文件的职责与 schema、当前已注册 flags 消费者、强制更新开关操作手册、**0.1.2 以下版本强更排查结论**。
 
 ## 1. 体系总览
@@ -12,7 +12,7 @@
 
 两个文件**独立拉取、独立校验、互不影响**：任一文件 JSON 坏掉 / 校验不过，只影响自己，不会连带。
 
-- **触发与拉取**：配置 JSON 的 `main` 提交会由 GitHub Actions 经 GitHub OIDC → Google Cloud → FCM topic 发 data-only 失效消息（只含 commit revision）；新版 Android 收到后以 WorkManager 立即从 GitHub HTTPS 重新获取并校验两份权威文件。启动/回到前台、前台每 2 分钟轮询、下载/订阅 TTL 检查及设置中手动立即刷新均保留作兜底。FCM best-effort，不是必达保证，也不在推送载荷中包含配置或密钥。
+- **触发与拉取**：启动/回到前台、前台每 2 分钟轮询、下载/订阅 TTL 检查及设置中手动立即刷新，均从 GitHub HTTPS 重新获取并校验两份权威文件。
 - **拉取通道**（2026-11-29 触达修复）：① 直连 / 用户代理 → ② gh-proxy.com 镜像前缀自动回退。
   此前只走代理通道，无代理用户收不到任何云控；修复后无代理国内直连也可达。
 - **安全约定**：所有字段白名单形状校验，非法值整体拒绝、保留原值（垃圾值不落盘）；
@@ -57,11 +57,7 @@
 
 当前源码里唯一已注册的 `cloud_config.flags` 功能消费者为此 flag（`XApiClient.CloudFlagKeys` → 设置页调用点）。Schema 合法、被保存或能通过 `cloudFlagBoolean` / `cloudFlagInt` / `cloudFlagString` API 读取，不代表它自动产生功能。其他未被功能代码显式读取的合法 flags 目前只是数据，不会改变 UI 或业务行为；增加实际作用必须同时实现消费者并在这里登记。
 
-## 3. 作者云控通知通道
-
-E-0.5.2 候选源码含 FCM topic `author-cloud-control-v1` 与 GitHub Actions OIDC 工作流；但真实 Firebase/GCP Variables 尚未配置，当前实时通知发送 job 会跳过/Release 会 fail-fast，现有已安装客户端仍走轮询。项目管理员需先完成 [CLOUD_CONTROL_PUSH.md](CLOUD_CONTROL_PUSH.md) 中的 Firebase/OIDC 设置；即便后续 Action 成功，Android GMS 设备的 topic 订阅/通知投递仍需实机验收。
-
-## 4. 强制更新操作手册（作者视角）
+## 3. 强制更新操作手册（作者视角）
 
 ### 4.1 开启 / 关闭强更
 
@@ -72,9 +68,9 @@ E-0.5.2 候选源码含 FCM topic `author-cloud-control-v1` 与 GitHub Actions O
 | 恢复强更 | `"enabled": true`，门槛照旧 |
 | 自定义拦截文案 | 填 `title` / `message`（留空用内置文案） |
 
-生效延迟：在 FCM 与 Android 后台投递正常时，配置提交后会触发一次即时失效通知，客户端随后拉取并刷新当前 UI；离线/GMS 缺失/省电限制/系统强停等情况下，改由启动、回前台或前台最多 2 分钟轮询兜底。作者也可在设置 → 更新与工具手动立即刷新。
+生效延迟：配置提交后，客户端在启动、回前台或前台最多 2 分钟轮询时拉取并刷新当前 UI；作者也可在设置 → 更新与工具手动立即刷新。
 
-> **门槛提醒**：当前源码候选 `versionCode=107`，云控仓库当前值 `minVersionCode=104` 只拦截 `<104` 的客户端，因此不会拦截 104–107；若要拦截 E-0.5.2（107），门槛至少设为 108。
+> **门槛提醒**：当前源码 `versionCode=108`，云控仓库当前值 `minVersionCode=104` 只拦截 `<104` 的客户端，因此不会拦截 104–108；若要拦截 E-0.5.3（108），门槛至少设为 109。
 
 ### 4.2 当前版本对应关系（版本体系：E-0.x，versionCode 自 100 起）
 
@@ -84,9 +80,9 @@ E-0.5.2 候选源码含 FCM topic `author-cloud-control-v1` 与 GitHub Actions O
 | E-0.1.1 | 101 | 同上 |
 | E-0.1.2 | 102 | queryId ✅ / 公告 ✅ / 强更 ❌ |
 | E-0.1.3 | 103 | queryId ✅ / 公告 ✅ / 强更 ✅（UpdateGate，认旧清单 minVersionCode） |
-| E-0.1.4+ | 104+ | `cloud_config.json` 消费；强更以它为权威，flags 经类型化读取；E-0.5.1+ 注册 `showDownloadDiagnostics`；E-0.5.2+ 含 FCM 实时失效客户端 |
+| E-0.1.4+ | 104+ | `cloud_config.json` 消费；强更以它为权威，flags 经类型化读取；E-0.5.1+ 注册 `showDownloadDiagnostics` |
 
-## 5. 排查结论：0.1.2 版本以下（≤102）的强制更新
+## 4. 排查结论：0.1.2 版本以下（≤102）的强制更新
 
 **核心结论：versionCode ≤ 102 的客户端物理上不可强制更新。**
 

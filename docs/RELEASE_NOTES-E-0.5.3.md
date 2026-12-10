@@ -25,6 +25,10 @@
 
 - 设置页更新日志滚动框、下载方式行（国内镜像/GitHub 直连）、作者页返回键、播放器「…」菜单与复制帖 ID，统一接入 GlassSurface + pressableNoRipple。
 
+## 移除
+
+- 移除 FCM 作者云控实时推送（Firebase Messaging 客户端、`AuthorCloudControlPush`/`AuthorCloudControlMessagingService`、OIDC 推送工作流与 Firebase 依赖）。云控恢复为纯 HTTPS 轮询兜底（启动/回前台 + 前台 2 分钟轮询 + 手动刷新），行为等同 E-0.5.1；发版不再依赖 Firebase/GCP Variables。
+
 ## 验证
 
 - compileDebugKotlin + kspDebugKotlin 通过；assembleRelease + R8 + ELF 对齐扫描通过。

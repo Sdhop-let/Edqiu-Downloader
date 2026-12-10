@@ -5,7 +5,7 @@
 
 - 工作流：[`.github/workflows/release.yml`](../.github/workflows/release.yml)
 - 资产名：`Edqiu-<tag>.apk`（E-0.5.1 的 Release 资产大小以 CI 实际产物为准；体积随版本变化，远低于 GitHub 普通文件 100 MB 限制，无需 Git LFS）
-- **本地不需要 `gh release create`**，也不需要能访问 `api.github.com`——只需能 `git push`。发布候选 E-0.5.2 还会检查 Firebase/GCP Variables，并在 Release 构建时把 Firebase client IDs 注入 APK；GitHub Actions 的云控推送工作流另以 OIDC 发 FCM invalidation。
+- **本地不需要 `gh release create`**，也不需要能访问 `api.github.com`——只需能 `git push`。
 
 > ⚠️ 历史方案已废弃（脚本已移入 [`archive/scripts/`](archive/scripts/)）：
 > 早期由 `publish-github-release.ps1` 把 APK 以 Git LFS 推到独立公开仓

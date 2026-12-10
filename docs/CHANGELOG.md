@@ -14,6 +14,7 @@ Edqiu 的发布历史，倒序排列（最新在上）。当前正式 Release �
 - 玻璃亮度锚定 + 文字随壁纸自适应：壁纸降采样采样亮度，磨砂强度与文字色按壁纸明暗自适应，解决亮壁纸上卡片泛白 + 小字对比度偏低。
 - DynamicSwitch 重写：自实现玻璃轨道 + 弹性滑块 + ☾/✦ 图标切换 + 外圈辉光，兑现果冻注释承诺并清死代码。
 - 页面层玻璃/果冻适配：设置页更新日志框、下载方式行、作者页返回键、播放器菜单/复制帖 ID 统一接入 GlassSurface + pressableNoRipple。
+- 移除 FCM 作者云控推送（Firebase Messaging 客户端 + OIDC 推送工作流）：云控恢复纯 HTTPS 轮询兜底，发版不再依赖 Firebase/GCP Variables。
 - 回归验证：compileDebugKotlin + kspDebugKotlin 通过；真机 PLK110 arm64 底栏/玻璃/文字可读性验证无崩溃。
 
 ## E-0.5.2 · 2026-12-04（候选，待验收）

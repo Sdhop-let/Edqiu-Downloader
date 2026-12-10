@@ -10,22 +10,21 @@ Android 原生（Jetpack Compose）。无广告、无账号、无埋点——数
 [![Release](https://img.shields.io/badge/发版-推送_tag_自动构建-2EA043)](.github/workflows/release.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-F0B429)](LICENSE)
 
-> **E-0.5.2 候选**（versionCode 107，2026-12-04）· Android 13+（API 33）· arm64-v8a；通过 FCM / Release 验收后发布
+> **E-0.5.3 正式**（versionCode 108，2026-12-10）· Android 13+（API 33）· arm64-v8a
 > 曾用名：XInvox / EsQp / TwitterDownloader（已合并为 Edqiu）；现用正式签名（v1.9.11 起更换），升级路径见[下表](#安装)
-> 仓库已提交作者云控 FCM topic 客户端与 GitHub OIDC 推送工作流；但真实 Firebase/GCP 项目值尚未配置，E-0.5.2 仍是候选包且实时推送暂未启用。配置和验收步骤见 [CLOUD_CONTROL_PUSH.md](docs/CLOUD_CONTROL_PUSH.md)；旧客户端继续轮询。
 
 ---
 
-## E-0.5.2 亮点
+## E-0.5.3 亮点
 
 - **云控 flags 真正接入功能**——`showDownloadDiagnostics` 控制下载诊断入口，默认显示；云端设为 `false` 可远程隐藏。未注册的 flags 不会自动生效。
-- **作者云控通知由轮询升级为实时推送**——GitHub Actions 通过 OIDC/FCM topic 向 Android 发送配置失效信号；客户端收到后即时重拉并校验 GitHub 权威配置。推送为 best-effort，仍保留启动/回前台、2 分钟轮询和手动刷新兜底；首轮云端工作流/设备投递验收尚待完成。详见 [作者云控通知说明](docs/CLOUD_CONTROL_PUSH.md)。
+- **液态玻璃减厚减白 + 果冻动效**——玻璃更透让壁纸色域透出，全局面按压果冻回弹；底栏重构为折射镜片，文字随壁纸明暗自适应，浅色壁纸下小字依然清晰。
 - **更快且受控的下载**——图片请求 X CDN 原图、保持扩展名；保留单文件 HLS/Range 并发，同时以全局 2 个活跃媒体传输限制跨链接总并发，并支持等待期间取消。
 - **媒体库与隐私手势**——同一帖子下的图片/视频堆叠预览；展开后每个媒体仍可独立管理/删除。隐私模式按住 3 秒揭示，多选使用独立入口。
 - **COUI 与 WebDAV 体验**——增加可选 COUI 风格，优化“我的”及浏览模式；更新的网盘模板能热刷新，保留用户编辑和已保存配置。
 - **可选端到端加密媒体同步**——基于恢复口令和分块 AES-GCM 密文对象，默认关闭；真机/多设备验证未完成，请先小规模试用，不要作为唯一备份。
 
-候选说明：[RELEASE_NOTES-E-0.5.2.md](docs/RELEASE_NOTES-E-0.5.2.md) · 作者端配置：[CLOUD_CONTROL_PUSH.md](docs/CLOUD_CONTROL_PUSH.md)
+正式说明：[RELEASE_NOTES-E-0.5.3.md](docs/RELEASE_NOTES-E-0.5.3.md)
 
 ---
 
@@ -86,7 +85,7 @@ JAVA_HOME="<JDK21>" ./gradlew :app:assembleRelease   # 需自备 keystore.proper
 - 发版（维护者）：推 `v*` tag → Actions 自动构建发布，说明取 `docs/` 下最新 `RELEASE_NOTES-*.md`；
   九项门禁清单见 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)。
 
-**云控体系**：主线配置 JSON 更新会触发 FCM data-only 实时失效通知，新客户端随即经 HTTPS 重拉并校验权威配置；FCM 未投递时保留启动/前台轮询与手动刷新兜底。`x_api_manifest.json` 承载 X `queryId`、加密下发的 `bearer`、FXTwitter / Bluesky 端点、WebDAV 服务商模板、公告及引擎哈希；`cloud_config.json`（E-0.1.4 起支持）承载 `forceUpdate` 和 `flags`。两文件独立校验与记录成功时间；启动/回到前台时检查，前台期间最多每 2 分钟检查，设置 → 更新与工具 →「刷新云控配置」可绕过 TTL 立即拉取。
+**云控体系**：启动/回到前台检查、前台每 2 分钟轮询与手动刷新兜底拉取权威配置。`x_api_manifest.json` 承载 X `queryId`、加密下发的 `bearer`、FXTwitter / Bluesky 端点、WebDAV 服务商模板、公告及引擎哈希；`cloud_config.json`（E-0.1.4 起支持）承载 `forceUpdate` 和 `flags`。两文件独立校验与记录成功时间；启动/回到前台时检查，前台期间最多每 2 分钟检查，设置 → 更新与工具 →「刷新云控配置」可绕过 TTL 立即拉取。
 当前已注册的 flag 消费者只有 `showDownloadDiagnostics`（Boolean，默认 `true`；本仓库配置为 `true`；设为 `false` 隐藏“下载诊断”入口）。其余合法 flag 目前只是受校验并保存/可经类型化读取 API 读取；若没有功能代码实际读取它，不会自动改变功能。拉取走直连/用户代理，失败回退 gh-proxy 镜像；无网络时保留旧缓存。详见 [docs/CLOUD_CONTROL.md](docs/CLOUD_CONTROL.md)。
 
 ---
@@ -97,12 +96,12 @@ JAVA_HOME="<JDK21>" ./gradlew :app:assembleRelease   # 需自备 keystore.proper
 |---|---|
 | INTERNET | X / Bluesky 与实验性 Instagram 解析下载、云控及 GitHub 更新、订阅检测、用户配置的网盘和代理 |
 | FOREGROUND_SERVICE (DATA_SYNC) | 大批量备份的前台进度 |
-| POST_NOTIFICATIONS | 下载、备份和作者云控更新通知（Android 13+ 运行时申请；拒绝后静默刷新仍运行） |
+| POST_NOTIFICATIONS | 下载、备份通知（Android 13+ 运行时申请；拒绝后静默刷新仍运行） |
 | MANAGE_EXTERNAL_STORAGE | 仅用于把备份写入你指定的公共目录（可选） |
 | REQUEST_INSTALL_PACKAGES | 应用内更新 |
 
 Cookie、网盘凭证经 AndroidKeyStore + AES/GCM 加密存储，并排除出系统云备份与换机迁移；
-无统计 / 埋点 SDK，也不向 Edqiu 遥测端点发送数据。E-0.5.2 启用 FCM 时，Firebase Messaging 会通过 Google Play services 维护 topic 投递 token，但 app 不把设备 token 发给作者/Edqiu 服务；网络还用于已启用的平台解析与下载（X / Bluesky / 实验性 Instagram）、云控/GitHub 更新、订阅检测及你配置的网盘与代理；
+无统计 / 埋点 SDK，也不向 Edqiu 遥测端点发送数据。网络仅用于已启用的平台解析与下载（X / Bluesky / 实验性 Instagram）、云控/GitHub 更新、订阅检测及你配置的网盘与代理；
 壁纸舞台仅本地渲染系统壁纸，不上传。
 
 ---
@@ -120,8 +119,7 @@ Cookie、网盘凭证经 AndroidKeyStore + AES/GCM 加密存储，并排除出�
 | 文档 | 说明 |
 |---|---|
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | **全部版本历史**（v1.3.0 起） |
-| [docs/RELEASE_NOTES-E-0.5.2.md](docs/RELEASE_NOTES-E-0.5.2.md) | 候选版本变更说明 |
-| [docs/CLOUD_CONTROL_PUSH.md](docs/CLOUD_CONTROL_PUSH.md) | 作者云控 FCM/OIDC 通知配置与验收 |
+| [docs/RELEASE_NOTES-E-0.5.3.md](docs/RELEASE_NOTES-E-0.5.3.md) | 当前正式版本变更说明 |
 | [docs/CLOUD_CONTROL.md](docs/CLOUD_CONTROL.md) | 云控配置与 flags 消费者指南（强更 / TTL / 服务商 / 生效矩阵） |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构：技术栈、模块划分、主要链路 |
 | [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) | 发版九项门禁清单（维护者） |
