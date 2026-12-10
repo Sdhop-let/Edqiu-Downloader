@@ -549,20 +549,25 @@ fun DownloaderSettingsPage(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Box(
+                        GlassSurface(
+                            tier = GlassTier.L2,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f))
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .heightIn(max = 220.dp),
+                            allowRealRefraction = false
                         ) {
-                            Text(
-                                pendingAppUpdate.releaseNotes,
-                                style = MaterialTheme.typography.bodySmall,
-                                lineHeight = 19.sp
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    pendingAppUpdate.releaseNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    lineHeight = 19.sp
+                                )
+                            }
                         }
                     }
                     if (isDownloadingAppUpdate) {
@@ -590,50 +595,62 @@ fun DownloaderSettingsPage(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Row(
+                        GlassSurface(
+                            tier = GlassTier.L2,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f))
-                                .clickable { updateUseMirror = true }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .pressableNoRipple { updateUseMirror = true },
+                            allowRealRefraction = false
                         ) {
-                            RadioButton(selected = updateUseMirror, onClick = null)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "国内镜像直连",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    "境内加速下载 · 网络不佳时推荐",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = updateUseMirror, onClick = null)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "国内镜像直连",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "境内加速下载 · 网络不佳时推荐",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
-                        Row(
+                        GlassSurface(
+                            tier = GlassTier.L2,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f))
-                                .clickable { updateUseMirror = false }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .pressableNoRipple { updateUseMirror = false },
+                            allowRealRefraction = false
                         ) {
-                            RadioButton(selected = !updateUseMirror, onClick = null)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "GitHub 官方直连",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    "原始发布源 · 需可访问 GitHub",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(selected = !updateUseMirror, onClick = null)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "GitHub 官方直连",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "原始发布源 · 需可访问 GitHub",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                         TextButton(

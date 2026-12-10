@@ -149,7 +149,7 @@ private fun AuthorsHeader(count: Int, refreshing: Boolean, onBack: () -> Unit) {
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .size(48.dp)
-                .clickable(onClick = onBack),
+                .pressableNoRipple(onClick = onBack),
             contentAlignment = Alignment.Center
         ) {
             Box(

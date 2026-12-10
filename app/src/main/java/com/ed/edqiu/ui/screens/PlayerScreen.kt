@@ -125,6 +125,7 @@ import com.ed.edqiu.ui.player.gesture.PlayerGestureFeedbackLayer
 import com.ed.edqiu.ui.player.gesture.playerVideoGestures
 import com.ed.edqiu.ui.util.copyToClipboard
 import com.ed.edqiu.ui.util.openTwitterStatus
+import com.ed.edqiu.ui.util.pressableNoRipple
 import com.ed.edqiu.viewmodel.HistoryViewModel
 import com.ed.edqiu.viewmodel.PlayerViewModel
 import kotlinx.coroutines.flow.debounce
@@ -1237,10 +1238,7 @@ fun PlayerScreen(
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
                                         .padding(6.dp)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) { feedMenuOpen = true }
+                                        .pressableNoRipple { feedMenuOpen = true }
                                 )
                                 DropdownMenu(
                                     expanded = feedMenuOpen,
@@ -1310,10 +1308,7 @@ fun PlayerScreen(
                                     color = Color.White.copy(alpha = 0.85f),
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
-                                    modifier = Modifier.clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) {
+                                    modifier = Modifier.pressableNoRipple {
                                         copyToClipboard(context, "Edqiu tweet id", tweetId)
                                         notify(FeedbackKind.SUCCESS, "已复制帖子ID")
                                     }

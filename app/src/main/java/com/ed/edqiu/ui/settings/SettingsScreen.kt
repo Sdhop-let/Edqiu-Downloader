@@ -109,6 +109,8 @@ import com.ed.edqiu.ui.navigation.LocalSnackbarController
 import com.ed.edqiu.ui.navigation.SnackbarController
 import com.ed.edqiu.ui.theme.ThemeMode
 import com.ed.edqiu.ui.theme.ThemeStyle
+import com.ed.edqiu.ui.theme.GlassTokens
+import com.ed.edqiu.ui.theme.ThemeEffects
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -1186,8 +1188,7 @@ private fun ThemeSettingsSection(
             // 玻璃实时预览（2026-10-20）：三滑块驱动的 L2 玻璃卡，彩色渐变底上直接验证
             // 透明度 / 磨砂观感——对齐 edqiu-screens-tools.html 设置页规格。
             // 底色取主题色板（primary→tertiary→primaryContainer），守单一色源；
-            // 读数为渲染链真实公式：alphaScale = 1.30 − 0.75×透明度（GlassSurface），
-            // 真玻璃 blur = 4 + 16×磨砂（GlassOverlaySurface.effectiveBlur）。
+            // alphaScale 与真折射 blur 直接读取玻璃渲染令牌及当前壁纸亮度修正值。
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1226,8 +1227,13 @@ private fun ThemeSettingsSection(
                             text = String.format(
                                 java.util.Locale.US,
                                 "alphaScale %.2f · 磨砂 blur %.1fdp",
-                                1.30f - 0.75f * glassTransparency,
-                                4f + 16f * blurIntensity
+                                1.10f - 0.75f * glassTransparency,
+                                GlassTokens.frostBlur(
+                                    GlassTokens.wallpaperAdjustedFrost(
+                                        blurIntensity,
+                                        ThemeEffects.WallpaperLuminance.current
+                                    )
+                                ).value
                             ),
                             fontSize = 10.5.sp,
                             color = Muted
